@@ -12,6 +12,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Iterable
+from zoneinfo import ZoneInfo
 
 
 class InstrumentKind(StrEnum):
@@ -52,16 +53,17 @@ class OptionContract:
 
 
 ALIASES = {
-    "symbol": ("tradingsymbol", "trading_symbol", "symbol"),
-    "exchange": ("exchange", "exch"),
-    "kind": ("instrument_type", "instrumenttype", "kind", "segment"),
-    "underlying": ("name", "underlying", "underlying_symbol"),
-    "expiry": ("expiry", "expiry_date"),
-    "strike": ("strike", "strike_price"),
-    "right": ("option_type", "optiontype", "right"),
-    "lot_size": ("lot_size", "lotsize"),
-    "tick_size": ("tick_size", "ticksize"),
-    "token": ("instrument_token", "token", "security_id"),
+    "symbol": ("tradingsymbol", "trading_symbol", "ptrdsymbol", "psymbolname", "symbol"),
+    "exchange": ("exchange", "exch", "pexchseg"),
+    "kind": ("instrument_type", "instrumenttype", "pinsttype", "pgroup", "kind", "segment"),
+    "underlying": ("name", "underlying", "underlying_symbol", "psymbolname"),
+    "expiry": ("expiry", "expiry_date", "lexpirydate"),
+    "strike": ("strike", "strike_price", "dstrikeprice;"),
+    "right": ("option_type", "optiontype", "poptiontype", "right"),
+    "lot_size": ("lot_size", "lotsize", "llotsize"),
+    "tick_size": ("tick_size", "ticksize", "dticksize"),
+    "precision": ("precision", "lprecision"),
+    "token": ("instrument_token", "token", "security_id", "psymbol"),
     "active": ("active", "is_active"),
 }
 
@@ -100,10 +102,12 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
         symbol = row["symbol"].upper()
         exchange = row["exchange"].upper()
         kind_text = row["kind"].upper()
-        if kind_text in {"EQ", "EQUITY", "NSE"} and exchange == "NSE":
+        if kind_text in {"EQ", "EQUITY", "NSE"} and exchange in {"NSE", "NSE_CM"}:
             kind = InstrumentKind.EQUITY
-        elif kind_text in {"OPTIDX", "INDEX_OPTION", "OPTION"} and exchange in {"NFO", "NSEFO"}:
+            exchange = "NSE"
+        elif kind_text in {"OPTIDX", "INDEX_OPTION", "OPTION"} and exchange in {"NFO", "NSEFO", "NSE_FO"}:
             kind = InstrumentKind.INDEX_OPTION
+            exchange = "NFO"
         else:
             # Other derivatives/segments are intentionally ignored.
             continue
@@ -112,14 +116,30 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             raise ValueError(f"Duplicate instrument: {exchange}:{symbol}")
         seen.add(key)
         try:
-            lot_size = int(row.get("lot_size", "1"))
-            tick_size = float(row.get("tick_size", "0.05"))
-            strike = float(row["strike"]) if row.get("strike") else None
+            lot_size = int(float(row.get("lot_size", "1")))
+            precision = int(float(row.get("precision", "2"))) if row.get("precision") else 2
+            scale = 10 ** precision
+            raw_keys = {str(k).strip().lower() for k in raw}
+            tick_raw = float(row.get("tick_size", "0.05"))
+            tick_size = tick_raw / scale if "dticksize" in raw_keys else tick_raw
+            strike_raw = float(row["strike"]) if row.get("strike") else None
+            strike = (strike_raw / scale if strike_raw is not None and "dstrikeprice;" in raw_keys
+                      else strike_raw)
         except ValueError as exc:
             raise ValueError(f"Invalid numeric instrument field for {symbol}") from exc
         if lot_size <= 0 or tick_size <= 0 or (strike is not None and strike < 0):
             raise ValueError(f"Invalid lot size, tick size or strike for {symbol}")
-        expiry = _parse_date(row["expiry"]) if row.get("expiry") else None
+        expiry = None
+        if row.get("expiry"):
+            expiry_raw = row["expiry"]
+            if expiry_raw.lstrip("-").isdigit():
+                epoch = int(float(expiry_raw))
+                if epoch > 0:
+                    expiry = datetime.fromtimestamp(
+                        epoch + 315511200, tz=ZoneInfo("Asia/Kolkata")
+                    ).date()
+            else:
+                expiry = _parse_date(expiry_raw)
         right_text = row.get("right", "").upper()
         right = OptionRight(right_text) if right_text in {"CE", "PE"} else None
         underlying = row.get("underlying", "").upper() or None
