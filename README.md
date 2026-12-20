@@ -14,7 +14,7 @@ Independent research, scanning, backtesting and paper-trading application for NS
 
 ## Repository status
 
-The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker, NSE instrument-master parser, deterministic signal evaluator, offline CSV candle loader and chronological replay. The application remains an early foundation. It is not connected to a live market-data feed, broker, scanner scheduler, or persistent storage. It now includes standalone risk-sizing gates and a conservative OHLC paper backtest simulator; these components are not yet wired into an automated scanner or order lifecycle. It is not production-ready.
+The current implementation branch is `feature/vms-foundation`. It contains strategy documentation, the FastAPI foundation, candle validation, indicators, NSE instrument-master parsing, signal evaluation, offline replay, risk sizing, OHLC backtesting, and a replay-to-paper orchestration module. The orchestration creates pending in-memory paper orders only after signal and risk checks. It does not fill orders, maintain a persistent journal, connect a live market-data feed, or run a scanner scheduler. This is an early research foundation, not production-ready.
 
 ## Run locally
 
@@ -45,21 +45,33 @@ Status: `http://127.0.0.1:8000/api/status`
 - `POST /api/paper/pause`
 - `POST /api/paper/resume`
 
-Paper orders are in-memory placeholders at this stage; they are not yet filled or persisted. The market-data endpoint validates payloads and does not connect to a market-data provider.
+The manual paper-order API remains a low-level test endpoint and does not itself run the risk engine. Do not expose it as a user-facing trading workflow. Pipeline-generated orders pass through the risk evaluator. All orders are in-memory pending placeholders; they are not filled or persisted.
 
 ## Historical candle ingestion and replay
 
 `backend/app/market_data/replay.py` loads a local CSV containing one symbol's OHLCV data. Required columns are `symbol,timestamp,open,high,low,close,volume`; optional columns are `timeframe,complete`. Timestamps must be timezone-aware and aligned to 5-minute boundaries. Rows must be chronological, unique, valid and complete.
 
-`replay_completed_candles()` yields one `ReplayStep` per candle. Each step's history contains only candles up to and including that step, preventing the replay interface from exposing future candles to a strategy evaluator. Replay is offline and does not create paper orders.
+`replay_completed_candles()` yields one `ReplayStep` per candle. Each step's history contains only candles up to and including that step, preventing the replay interface from exposing future candles to a strategy evaluator.
 
-## Risk management and backtest foundation\n\n`backend/app/strategy/risk.py` provides fail-closed position sizing for cash units and whole option lots, plus daily-loss, consecutive-loss, open-position, duplicate-symbol, kill-switch and minimum reward/risk gates. Option risk must be calculated from option-premium entry/stop/target values and the current contract lot size. The risk evaluator is a standalone component and is not yet connected to the paper order API.\n\n`backend/app/strategy/backtest.py` simulates entry at the next candle open, applies configured adverse slippage and two-sided fees, and conservatively assumes the stop is hit first if a candle touches both stop and target. It reports win rate, net P&L, profit factor and closed-equity drawdown. This is a basic OHLC simulator, not tick-level execution; results are not proof of future performance.\n\n## NSE instrument master status
+## Replay-to-paper pipeline
 
-`backend/app/market_data/instruments.py` parses a supplied CSV instrument-master export, validates required fields, builds an active NSE cash-equity universe, and resolves the nearest eligible NIFTY/BANKNIFTY index option expiry with one-strike-ITM preference (CE below spot; PE above spot). Expiry-day contracts are excluded by default. It does not fetch the master from an exchange or broker; the CSV format must map to the documented aliases in the parser. Validate the actual broker's current instrument-master format and contract lot sizes before using any resolved contract.
+`backend/app/strategy/paper_pipeline.py` connects completed-candle replay, the signal evaluator, position sizing/risk gates and the in-memory paper broker. The caller supplies time-of-day RVOL samples keyed by completed-candle timestamp and an explicit risk context. The default context keeps the kill switch active. Broker pause also blocks order creation.
 
-## Signal engine status
+For cash equities, provide the equity candle stream. For index options, provide actual option-premium candles and the current contract lot size from the instrument master. The pipeline never converts underlying index points into option-premium prices. A submitted order remains `PENDING`; this module does not simulate fills or update open-position counts.
 
-`backend/app/strategy/signal_engine.py` evaluates one symbol at a time and requires at least 201 completed 5-minute candles. It checks VWAP/EMA alignment, RVOL threshold, pullback-volume contraction and a completed-candle breakout/breakdown confirmation. It returns a signal candidate only; it does not size, route or fill an order. RVOL is supplied by the caller and must be calculated from historical same-time-of-day volume samples. No signal should be interpreted as a recommendation or a guarantee of performance.
+## Risk management and backtest
+
+`backend/app/strategy/risk.py` provides fail-closed position sizing for cash units and whole option lots, plus daily-loss, consecutive-loss, open-position, duplicate-symbol, kill-switch and minimum reward/risk gates. Option risk must use option-premium entry/stop/target values and the current contract lot size.
+
+`backend/app/strategy/backtest.py` simulates entry at the next candle open, applies configured adverse slippage and two-sided fees, and conservatively assumes the stop is hit first if a candle touches both stop and target. It reports win rate, net P&L, profit factor and closed-equity drawdown. This is a basic OHLC simulator, not tick-level execution; results are not proof of future performance.
+
+## NSE instrument master
+
+`backend/app/market_data/instruments.py` parses a supplied CSV instrument-master export, validates required fields, builds an active NSE cash-equity universe, and resolves the nearest eligible NIFTY/BANKNIFTY index option expiry with one-strike-ITM preference (CE below spot; PE above spot). Expiry-day contracts are excluded by default. It does not fetch the master from an exchange or broker. Validate the actual broker's current instrument-master format and contract lot sizes before use.
+
+## Signal engine
+
+`backend/app/strategy/signal_engine.py` evaluates one symbol at a time and requires at least 201 completed 5-minute candles. It checks VWAP/EMA alignment, RVOL threshold, pullback-volume contraction and a completed-candle breakout/breakdown confirmation. RVOL is supplied by the caller and must be calculated from historical same-time-of-day volume samples.
 
 ## Documentation
 
@@ -69,4 +81,4 @@ Paper orders are in-memory placeholders at this stage; they are not yet filled o
 
 ## Safety
 
-VM-VMS 1.0 is paper-only. It must not submit orders to a broker. A future live-trading project, if ever considered, requires a separate implementation, regulatory and broker review, explicit authorization, and independent safety validation.
+VM-VMS 1.0 is paper-only. It must not submit orders to a broker. Live execution flags remain disabled and startup validation rejects attempts to enable them. A pending paper order is not an executed trade.
