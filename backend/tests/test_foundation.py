@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from backend.app.config import Settings
 from backend.app.execution.paper_broker import OrderSide, PaperBroker
 from backend.app.indicators.core import atr, ema, session_vwap, time_of_day_rvol
-from backend.app.main import app
+from backend.app.main import app, paper_broker
 from backend.app.market_data.models import Candle, validate_candle_batch
 
 client = TestClient(app)
@@ -46,6 +46,13 @@ def test_candle_batch_rejects_out_of_order():
         validate_candle_batch([candle(1), candle(0)])
 
 
+def test_candle_batch_rejects_non_finite_prices():
+    with pytest.raises(ValueError, match="finite"):
+        validate_candle_batch([Candle(
+            "NIFTY", datetime.now(timezone.utc), float("nan"), 102, 98, 100, 10
+        )])
+
+
 def test_ema_requires_warmup_and_calculates():
     assert ema([1, 2, 3], 3) == pytest.approx(2)
     with pytest.raises(ValueError):
@@ -74,11 +81,21 @@ def test_paper_broker_accepts_only_paper_mode():
     assert order.status == "PENDING"
 
 
+def test_paper_broker_pause_blocks_new_orders():
+    broker = PaperBroker()
+    broker.pause_entries()
+    with pytest.raises(ValueError, match="paused"):
+        broker.submit("RELIANCE", OrderSide.BUY, 1)
+    broker.resume_entries()
+    assert broker.submit("RELIANCE", OrderSide.BUY, 1).status == "PENDING"
+
+
 def test_health_and_status_endpoints():
     assert client.get("/api/health").json()["status"] == "ok"
     status = client.get("/api/status").json()
     assert status["mode"] == "PAPER"
     assert status["live_trading_enabled"] is False
+    assert status["live_order_adapter_enabled"] is False
 
 
 def test_order_api_creates_paper_order():
@@ -87,3 +104,13 @@ def test_order_api_creates_paper_order():
     })
     assert response.status_code == 200
     assert response.json()["status"] == "PENDING"
+
+
+def test_pause_endpoint_blocks_order_until_resumed():
+    client.post("/api/paper/pause")
+    response = client.post("/api/paper/orders", json={
+        "symbol": "RELIANCE", "side": "BUY", "quantity": 1
+    })
+    assert response.status_code == 409
+    client.post("/api/paper/resume")
+    assert client.get("/api/status").json()["paper_entries_paused"] is False
