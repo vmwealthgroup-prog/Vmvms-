@@ -14,7 +14,7 @@ Independent research, scanning, backtesting and paper-trading application for NS
 
 ## Repository status
 
-The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker, NSE instrument-master parser, deterministic signal evaluator, offline CSV candle loader and chronological replay. The application remains an early foundation. It is not connected to a live market-data feed, broker, scanner scheduler, risk-sizing service, fill simulator or persistent storage. It is not production-ready.
+The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker, NSE instrument-master parser, deterministic signal evaluator, offline CSV candle loader and chronological replay. The application remains an early foundation. It is not connected to a live market-data feed, broker, scanner scheduler, or persistent storage. It now includes standalone risk-sizing gates and a conservative OHLC paper backtest simulator; these components are not yet wired into an automated scanner or order lifecycle. It is not production-ready.
 
 ## Run locally
 
@@ -53,7 +53,7 @@ Paper orders are in-memory placeholders at this stage; they are not yet filled o
 
 `replay_completed_candles()` yields one `ReplayStep` per candle. Each step's history contains only candles up to and including that step, preventing the replay interface from exposing future candles to a strategy evaluator. Replay is offline and does not create paper orders.
 
-## NSE instrument master status
+## Risk management and backtest foundation\n\n`backend/app/strategy/risk.py` provides fail-closed position sizing for cash units and whole option lots, plus daily-loss, consecutive-loss, open-position, duplicate-symbol, kill-switch and minimum reward/risk gates. Option risk must be calculated from option-premium entry/stop/target values and the current contract lot size. The risk evaluator is a standalone component and is not yet connected to the paper order API.\n\n`backend/app/strategy/backtest.py` simulates entry at the next candle open, applies configured adverse slippage and two-sided fees, and conservatively assumes the stop is hit first if a candle touches both stop and target. It reports win rate, net P&L, profit factor and closed-equity drawdown. This is a basic OHLC simulator, not tick-level execution; results are not proof of future performance.\n\n## NSE instrument master status
 
 `backend/app/market_data/instruments.py` parses a supplied CSV instrument-master export, validates required fields, builds an active NSE cash-equity universe, and resolves the nearest eligible NIFTY/BANKNIFTY index option expiry with one-strike-ITM preference (CE below spot; PE above spot). Expiry-day contracts are excluded by default. It does not fetch the master from an exchange or broker; the CSV format must map to the documented aliases in the parser. Validate the actual broker's current instrument-master format and contract lot sizes before using any resolved contract.
 
