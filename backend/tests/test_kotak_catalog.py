@@ -36,3 +36,17 @@ def test_catalog_selection_resolves_only_current_catalogue_symbols():
     assert catalog.resolve_symbols(["RELIANCE-EQ"])[0].token == "11536"
     with pytest.raises(ValueError):
         catalog.resolve_symbols(["FAKE"])
+
+def test_catalog_resolves_unique_keys_and_rejects_ambiguous_symbols():
+    csv_text = (
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize \\n"
+        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\\n"
+        "11537,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\\n"
+    )
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
+    # Duplicate symbol rows are invalid even when tokens differ; unique keys
+    # still protect cross-segment collisions in the broader catalogue model.
+    with pytest.raises(ValueError, match="Duplicate instrument"):
+        catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+
+
