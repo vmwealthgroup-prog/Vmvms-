@@ -36,6 +36,18 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <div class="status" id="status">Status: Not connected</div>
 <button class="secondary" id="disconnect">Disconnect</button>
 </div>
+<div class="card">
+<h2>3. Market instruments & SFeed</h2>
+<p class="muted">Refresh the official Kotak instrument master, search NSE cash equities or NIFTY/BANKNIFTY index options, select up to 50 instruments, then start the read-only market feed.</p>
+<button class="secondary" id="refreshMaster">Refresh Kotak instrument master</button>
+<label>Search instruments</label><input id="instrumentQuery" placeholder="RELIANCE, NIFTY, BANKNIFTY">
+<label>Instrument type</label><select id="instrumentKind"><option value="ALL">All supported</option><option value="EQUITY">NSE cash</option><option value="INDEX_OPTION">Index options</option></select>
+<button class="secondary" id="searchInstruments">Search</button>
+<div id="instrumentResults" class="status">Connect Kotak and refresh the instrument master.</div>
+<button class="primary" id="startFeed">Start market feed</button>
+<button class="secondary" id="stopFeed">Stop market feed</button>
+<div class="status" id="feedStatus">Feed: stopped</div>
+</div>
 <p class="muted warning">Security: credentials are sent only to this local VM-VMS backend, held in process memory only as needed for the session, and never written to browser storage or application logs. Do not expose this local dashboard publicly. Remote dashboard access requires authenticated HTTPS deployment first.</p>
 </main>
 <script>
