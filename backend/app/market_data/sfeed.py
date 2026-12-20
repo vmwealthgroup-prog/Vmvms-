@@ -87,18 +87,19 @@ class FiveMinuteCandleAggregator:
         local = tick.timestamp.astimezone(IST)
         bucket = self._bucket(local)
         symbol = tick.symbol
-        prior_tick = self._last_tick.get(symbol)
+        key = f"{tick.exchange_segment}:{tick.instrument_token}"
+        prior_tick = self._last_tick.get(key)
         if prior_tick is not None and local <= prior_tick:
             return []
-        if self._session_date.get(symbol) != local.date():
-            self._bars.pop(symbol, None)
-            self._last_cumulative.pop(symbol, None)
-            self._session_date[symbol] = local.date()
-        prior_volume = self._last_cumulative.get(symbol)
+        if self._session_date.get(key) != local.date():
+            self._bars.pop(key, None)
+            self._last_cumulative.pop(key, None)
+            self._session_date[key] = local.date()
+        prior_volume = self._last_cumulative.get(key)
         delta = 0.0 if prior_volume is None or tick.cumulative_volume < prior_volume else tick.cumulative_volume - prior_volume
-        self._last_cumulative[symbol] = tick.cumulative_volume
-        self._last_tick[symbol] = local
-        current = self._bars.get(symbol)
+        self._last_cumulative[key] = tick.cumulative_volume
+        self._last_tick[key] = local
+        current = self._bars.get(key)
         emitted: list[Candle] = []
         if current is not None and bucket > current.start:
             candle = Candle(current.symbol, current.start, current.open, current.high,
@@ -109,7 +110,7 @@ class FiveMinuteCandleAggregator:
         elif current is not None and bucket < current.start:
             return []
         if current is None:
-            self._bars[symbol] = _BuildingBar(symbol, bucket, tick.price, tick.price,
+            self._bars[key] = _BuildingBar(symbol, bucket, tick.price, tick.price,
                                                tick.price, tick.price, delta)
         else:
             current.high = max(current.high, tick.price)
