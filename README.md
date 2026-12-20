@@ -14,7 +14,7 @@ Independent research, scanning, backtesting and paper-trading application for NS
 
 ## Repository status
 
-The current implementation branch is `feature/vms-foundation`. It contains strategy documentation, the FastAPI foundation, candle validation, indicators, NSE instrument-master parsing, signal evaluation, offline replay, risk sizing, OHLC backtesting, and a replay-to-paper orchestration module. The orchestration creates pending in-memory paper orders only after signal and risk checks. It does not fill orders, maintain a persistent journal, connect a live market-data feed, or run a scanner scheduler. This is an early research foundation, not production-ready.
+The current implementation branch is `feature/vms-foundation`. It contains strategy documentation, the FastAPI foundation, candle validation, indicators, NSE instrument-master parsing, signal evaluation, offline replay, risk sizing, OHLC backtesting, and replay-to-paper orchestration. The pipeline creates pending in-memory paper orders only after signal and risk checks. It does not fill orders, maintain a persistent journal, connect a live market-data feed, or run a scanner scheduler. This is an early research foundation, not production-ready.
 
 ## Run locally
 
@@ -40,12 +40,10 @@ Status: `http://127.0.0.1:8000/api/status`
 - `GET /api/health`
 - `GET /api/status`
 - `POST /api/market-data/validate`
-- `POST /api/paper/orders`
 - `GET /api/paper/orders`
 - `POST /api/paper/pause`
-- `POST /api/paper/resume`
 
-The manual paper-order API remains a low-level test endpoint and does not itself run the risk engine. Do not expose it as a user-facing trading workflow. Pipeline-generated orders pass through the risk evaluator. All orders are in-memory pending placeholders; they are not filled or persisted.
+The direct `POST /api/paper/orders` endpoint is intentionally blocked with HTTP 403 because it bypasses the risk evaluator. The `POST /api/paper/resume` endpoint is intentionally blocked with HTTP 409 until authenticated human approval is implemented. The service starts with paper entries paused when the global kill switch is enabled. These restrictions prevent an unauthenticated API caller from bypassing the default safety state. The internal replay-to-paper module still creates pending orders only when its risk context explicitly permits them and the broker is unpaused.
 
 ## Historical candle ingestion and replay
 
@@ -55,7 +53,7 @@ The manual paper-order API remains a low-level test endpoint and does not itself
 
 ## Replay-to-paper pipeline
 
-`backend/app/strategy/paper_pipeline.py` connects completed-candle replay, the signal evaluator, position sizing/risk gates and the in-memory paper broker. The caller supplies time-of-day RVOL samples keyed by completed-candle timestamp and an explicit risk context. The default context keeps the kill switch active. Broker pause also blocks order creation.
+`backend/app/strategy/paper_pipeline.py` connects completed-candle replay, signal evaluation, position sizing/risk gates and the in-memory paper broker. The caller supplies time-of-day RVOL samples keyed by completed-candle timestamp and an explicit risk context. The default context keeps the kill switch active. Broker pause also blocks order creation.
 
 For cash equities, provide the equity candle stream. For index options, provide actual option-premium candles and the current contract lot size from the instrument master. The pipeline never converts underlying index points into option-premium prices. A submitted order remains `PENDING`; this module does not simulate fills or update open-position counts.
 
@@ -81,4 +79,4 @@ For cash equities, provide the equity candle stream. For index options, provide 
 
 ## Safety
 
-VM-VMS 1.0 is paper-only. It must not submit orders to a broker. Live execution flags remain disabled and startup validation rejects attempts to enable them. A pending paper order is not an executed trade.
+VM-VMS 1.0 is paper-only. It must not submit orders to a broker. Live execution flags remain disabled and startup validation rejects attempts to enable them. Manual API order creation and unauthenticated resume are disabled. A pending paper order is not an executed trade.
