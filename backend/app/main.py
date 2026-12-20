@@ -62,7 +62,7 @@ class KotakMpinInput(BaseModel):
 
 
 class KotakFeedStartInput(BaseModel):
-    symbols: list[str] = Field(min_length=1, max_length=50)
+    keys: list[str] = Field(min_length=1, max_length=50)
 
 
 class CandleInput(BaseModel):
@@ -179,7 +179,7 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
     if not kotak_sessions.connected:
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before starting the market feed.")
     try:
-        instruments = kotak_catalog.resolve_symbols(payload.symbols)
+        instruments = kotak_catalog.resolve_keys(payload.keys)
         await kotak_sfeed.start(instruments)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
