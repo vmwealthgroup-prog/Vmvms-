@@ -47,6 +47,10 @@ Status: `http://127.0.0.1:8000/api/status`
 
 Paper orders are in-memory placeholders at this stage; they are not yet filled or persisted. The market-data endpoint validates payloads and does not connect to a market-data provider.
 
+## NSE instrument master status
+
+`backend/app/market_data/instruments.py` parses a supplied CSV instrument-master export, validates required fields, builds an active NSE cash-equity universe, and resolves the nearest eligible NIFTY/BANKNIFTY index option expiry with one-strike-ITM preference (CE below spot; PE above spot). Expiry-day contracts are excluded by default. It does not fetch the master from an exchange or broker; the CSV format must map to the documented aliases in the parser. Validate the actual broker's current instrument-master format and contract lot sizes before using any resolved contract.
+
 ## Signal engine status
 
 `backend/app/strategy/signal_engine.py` evaluates one symbol at a time and requires at least 201 completed 5-minute candles. It checks VWAP/EMA alignment, RVOL threshold, pullback-volume contraction and a completed-candle breakout/breakdown confirmation. It returns a signal candidate only; it does not size, route or fill an order. RVOL is supplied by the caller and must be calculated from historical same-time-of-day volume samples. No signal should be interpreted as a recommendation or a guarantee of performance.
