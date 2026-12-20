@@ -75,3 +75,27 @@ def test_invalid_option_row_fails_closed():
                 "instrument_type": "OPTIDX", "name": "NIFTY"}]
     with pytest.raises(ValueError, match="lacks"):
         parse_instrument_rows(invalid)
+
+
+def test_parses_kotak_scrip_master_native_columns():
+    kotak_rows = [
+        {"pSymbol": "11536", "pGroup": "EQ", "pExchSeg": "nse_cm",
+         "pSymbolName": "RELIANCE", "pTrdSymbol": "RELIANCE-EQ",
+         "dTickSize ": "1", "lLotSize ": "1"},
+        {"pSymbol": "98765", "pGroup": "", "pExchSeg": "nse_fo",
+         "pInstType": "OPTIDX", "pSymbolName": "NIFTY",
+         "pTrdSymbol": "NIFTY27JAN27000CE", "pOptionType": "CE",
+         "dTickSize ": "5", "lLotSize ": "65", "lPrecision ": "2",
+         "lExpiryDate ": "1801094400", "dStrikePrice;": "2700000"},
+    ]
+    parsed = parse_instrument_rows(kotak_rows)
+    assert parsed[0].exchange == "NSE"
+    assert parsed[0].token == "11536"
+    assert parsed[1].exchange == "NFO"
+    assert parsed[1].kind is InstrumentKind.INDEX_OPTION
+    assert parsed[1].symbol == "NIFTY27JAN27000CE"
+    assert parsed[1].underlying == "NIFTY"
+    assert parsed[1].strike == 27000
+    assert parsed[1].tick_size == 0.05
+    assert parsed[1].lot_size == 65
+    assert parsed[1].expiry is not None
