@@ -1,0 +1,78 @@
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from backend.app.market_data.instruments import Instrument, InstrumentKind, OptionRight, parse_instrument_rows
+from backend.app.market_data.models import Candle
+from backend.app.strategy.scanner import ScannerConfig, scan_cash_candidate, scan_cash_universe, scan_index_option_candidate
+
+
+def history(symbol="RELIANCE", count=205):
+    start = datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc)
+    result = []
+    for i in range(count):
+        close = 100 + i * 0.15
+        result.append(Candle(symbol, start + timedelta(minutes=5*i),
+                             close - .05, close + .15, close - .15,
+                             close, 1000))
+    return result
+
+
+def option_master():
+    rows = [{
+        "tradingsymbol": "NIFTY27JAN27000CE", "exchange": "NFO",
+        "instrument_type": "OPTIDX", "name": "NIFTY",
+        "expiry": "2027-01-28", "strike": "27000", "option_type": "CE",
+        "lot_size": "65", "tick_size": "0.05", "instrument_token": "123",
+    }]
+    return parse_instrument_rows(rows)
+
+
+def test_cash_scanner_rejects_insufficient_price_history():
+    with pytest.raises(ValueError, match="201"):
+        scan_cash_candidate("RELIANCE", history(count=200), daily_move_pct=4,
+                            rvol=3, spread_pct=.1, average_turnover=10_000_000)
+
+
+def test_cash_scanner_reports_missing_trend_and_setup_without_ordering():
+    result = scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
+                                 rvol=3, spread_pct=.1, average_turnover=10_000_000)
+    assert result.category == "CASH"
+    assert result.eligible is False
+    assert result.rejections
+    assert result.contract is None
+
+
+def test_cash_universe_missing_quality_data_fails_closed():
+    results = scan_cash_universe({"RELIANCE": history()}, {})
+    assert len(results) == 1
+    assert results[0].eligible is False
+    assert "Input/data validation failed" in results[0].rejections[0]
+
+
+def test_scanner_config_rejects_low_threshold_only_when_used():
+    config = ScannerConfig(minimum_score=101)
+    result = scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
+                                 rvol=3, spread_pct=.1, average_turnover=10_000_000,
+                                 config=config)
+    assert result.eligible is False
+    assert "Composite score below minimum" in result.rejections
+
+
+def test_option_scanner_requires_aligned_underlying_and_valid_contract():
+    with pytest.raises(ValueError, match="no aligned"):
+        scan_index_option_candidate(
+            option_master(), underlying="NIFTY", underlying_candles=history(),
+            spot_price=27000, as_of=date(2026, 12, 21), option_rvol=3,
+            option_spread_pct=.1, option_average_turnover=10_000_000,
+        )
+
+
+def test_option_scanner_rejects_conflicting_option_right():
+    with pytest.raises(ValueError, match="conflicts"):
+        scan_index_option_candidate(
+            option_master(), underlying="NIFTY", underlying_candles=history(),
+            spot_price=27000, as_of=date(2026, 12, 21), option_rvol=3,
+            option_spread_pct=.1, option_average_turnover=10_000_000,
+            right=OptionRight.PE,
+        )
