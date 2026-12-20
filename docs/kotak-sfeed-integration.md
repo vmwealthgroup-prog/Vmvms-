@@ -20,3 +20,20 @@ The first cumulative-volume observation establishes the baseline, so the initial
 ## Current scope boundary
 
 This commit adds and tests the timestamp normalization and aggregation core only. It does not yet start a background WebSocket task, expose subscription controls, or claim that a live feed has been connected. The next integration step must bind validated scrip-master instruments to a managed async feed lifecycle and expose feed health in the dashboard. PAPER mode and all live-execution flags remain disabled.
+
+
+## Managed feed lifecycle (VM-VMS implementation)
+
+The managed read-only lifecycle lives in `backend/app/market_data/kotak_sfeed_manager.py`.
+
+- It uses the authenticated in-memory NeoAPI client and the official `create_websocket()` async API.
+- It creates one multiplexed connection and subscribes with typed `WsToken` objects.
+- The input must be active `Instrument` records parsed from the validated instrument master. Only NSE cash equities and NSE index options are accepted; tokens are never accepted as free-form dashboard input.
+- VM-VMS caps this first feed slice at 50 instruments, well below the SDK's documented 3,000-token ceiling.
+- The SDK owns WebSocket ping/pong, reconnect, re-authentication and subscription restoration. VM-VMS tracks connection state, callback errors, last tick time, last completed candle time and stale-feed status.
+- Only `SFeedScrip` touch-line messages are normalized. Unsupported message types are ignored. No depth or order-feed subscription is made.
+- Completed bars are passed to an injected callback. The feed manager does not invoke the strategy engine or create paper orders.
+- Shutdown cancels the managed task, exits the SDK context manager, and discards any partial candle.
+- Status never returns credentials, session tokens, raw SDK exception text or packet payloads.
+
+This commit adds the reusable feed lifecycle and deterministic fake-SDK tests. It deliberately does not expose a start button/API yet: the next integration must first provide a safe, in-memory instrument-master selection flow so dashboard users can choose actual validated NSE instruments rather than submit arbitrary tokens. Live execution remains disabled.
