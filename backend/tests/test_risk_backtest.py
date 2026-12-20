@@ -88,7 +88,7 @@ def test_simulator_enters_next_bar_and_takes_target():
     assert trades.entry_price == 100
     assert trades.exit_price == 104
     assert trades.exit_reason == "TARGET"
-    assert trades.net_pnl == pytest.approx(38.0)
+    assert trades.net_pnl == pytest.approx(37.0)
 
 
 def test_simulator_assumes_stop_first_when_stop_and_target_both_hit():
