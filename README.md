@@ -2,37 +2,57 @@
 
 **Volatility Momentum Scanner & First-Pullback Engine**
 
-VM-VMS is an independent research, scanning, backtesting and paper-trading application for NSE cash equities and index options.
+Independent research, scanning, backtesting and paper-trading application for NSE cash equities and index options.
 
-## Locked release settings
+## Locked settings
 
-- Universe: NSE cash equities and NSE index options.
-- Signal timeframe: completed 5-minute candles only.
-- Strategy: volatility momentum, relative volume, first pullback and price-structure confirmation.
-- Execution: paper trading only.
-- Live execution: disabled at configuration and application boundaries.
-- No live broker order adapter is included in VM-VMS 1.0.
+- NSE cash equities and index options.
+- Completed 5-minute candles only; no intrabar signal confirmation.
+- Volatility momentum + relative volume + first pullback.
+- Paper trading only. Live execution flags are rejected at startup.
+- No live broker order adapter or live order endpoint is included.
 
-## Core modules
+## Repository status
 
-1. Market-data adapters, candle validation and instrument master.
-2. Cash-equity and index-options scanners.
-3. VWAP, EMA 9/20/200, ATR(14) and time-of-day RVOL.
-4. First-pullback strategy state machine.
-5. Risk, position sizing and daily circuit breakers.
-6. Paper order lifecycle and conservative fill simulator.
-7. Historical backtesting, walk-forward validation and reports.
-8. Dashboard, audit log and trade journal.
+The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker and automated tests. The application is an early foundation; it is not yet a complete scanner, strategy engine or production-ready trading system.
 
-## Development status
+## Run locally
 
-The initial repository foundation is documented on `feature/vms-foundation`. No application runtime or live trading integration is implied by these documents.
+From the repository root:
 
-See:
+```bash
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+# Git Bash:
+source .venv/Scripts/activate
+python -m pip install -r backend/requirements.txt
+python -m pytest
+uvicorn backend.app.main:app --reload
+```
+
+Health check: `http://127.0.0.1:8000/api/health`
+
+Status: `http://127.0.0.1:8000/api/status`
+
+## API foundation
+
+- `GET /api/health`
+- `GET /api/status`
+- `POST /api/market-data/validate`
+- `POST /api/paper/orders`
+- `GET /api/paper/orders`
+- `POST /api/paper/pause`
+- `POST /api/paper/resume`
+
+Paper orders are in-memory placeholders at this stage; they are not yet filled or persisted. The market-data endpoint validates payloads and does not connect to a market-data provider.
+
+## Documentation
+
 - [Strategy specification](docs/strategy-spec.md)
 - [System architecture](docs/architecture.md)
 - [Implementation roadmap and QA](docs/implementation-roadmap.md)
 
 ## Safety
 
-VM-VMS 1.0 is a paper-only research system. It must not submit orders to a broker. A future live-trading project, if ever considered, requires a separate implementation, regulatory and broker review, explicit authorization, and independent safety validation.
+VM-VMS 1.0 is paper-only. It must not submit orders to a broker. A future live-trading project, if ever considered, requires a separate implementation, regulatory and broker review, explicit authorization, and independent safety validation.
