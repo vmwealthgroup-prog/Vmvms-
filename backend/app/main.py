@@ -13,6 +13,7 @@ from backend.app.market_data.models import Candle, validate_candle_batch
 from backend.app.market_data.kotak_auth import KotakSessionManager
 from backend.app.market_data.kotak_provider import KotakNeoMarketData
 from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
+from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -31,6 +32,7 @@ def create_kotak_client(consumer_key: str):
 
 kotak_sessions = KotakSessionManager(create_kotak_client)
 kotak_sfeed = KotakSFeedManager(lambda: kotak_sessions.client)
+kotak_catalog = KotakInstrumentCatalog()
 
 
 @app.on_event("shutdown")
@@ -134,6 +136,60 @@ def kotak_validate(payload: KotakMpinInput, request: Request):
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Kotak MPIN validation failed. Start login again.") from exc
     return {"connected": True, "message": "Kotak market-data session connected."}
+
+
+@app.post("/api/kotak/instruments/refresh")
+def refresh_kotak_instruments(request: Request):
+    require_local_request(request)
+    if not kotak_sessions.connected or kotak_sessions.client is None:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing the instrument master.")
+    try:
+        provider = KotakNeoMarketData(kotak_sessions.client)
+        count = kotak_catalog.refresh(provider.scrip_master_urls())
+    except Exception as exc:
+        # Do not return provider exception text or any signed URL metadata.
+        raise HTTPException(status_code=502, detail="Kotak instrument-master refresh failed. Check connection and retry.") from exc
+    return {"loaded": count, "loaded_at": kotak_catalog.loaded_at, "storage": "memory_only"}
+
+
+@app.get("/api/kotak/instruments")
+def search_kotak_instruments(q: str = "", kind: str = "ALL", limit: int = 100):
+    try:
+        items = kotak_catalog.search(query=q, kind=kind, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"loaded": kotak_catalog.count, "loaded_at": kotak_catalog.loaded_at,
+            "items": [{"key": x.key, "symbol": x.instrument.symbol,
+                       "exchange": x.instrument.exchange, "kind": x.instrument.kind.value,
+                       "underlying": x.instrument.underlying,
+                       "expiry": x.instrument.expiry.isoformat() if x.instrument.expiry else None,
+                       "strike": x.instrument.strike,
+                       "right": x.instrument.option_right.value if x.instrument.option_right else None,
+                       "lot_size": x.instrument.lot_size, "tick_size": x.instrument.tick_size}
+                      for x in items]}
+
+
+@app.post("/api/kotak/feed/start")
+async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
+    require_local_request(request)
+    if not kotak_sessions.connected:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before starting the market feed.")
+    try:
+        instruments = kotak_catalog.resolve_symbols(payload.symbols)
+        await kotak_sfeed.start(instruments)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"started": True, "subscribed_instruments": len(instruments),
+            "market_data_only": True, "live_execution_enabled": False}
+
+
+@app.post("/api/kotak/feed/stop")
+async def stop_kotak_feed(request: Request):
+    require_local_request(request)
+    await kotak_sfeed.stop()
+    return {"stopped": True, "live_execution_enabled": False}
 
 
 @app.post("/api/kotak/disconnect")
