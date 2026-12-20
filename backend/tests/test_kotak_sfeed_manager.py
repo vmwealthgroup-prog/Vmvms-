@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -65,80 +66,87 @@ def equity(token="2885"):
     )
 
 
-@pytest.mark.asyncio
-async def test_manager_subscribes_only_validated_instruments_and_emits_completed_bar():
-    ws = FakeWs([
-        FakeScrip("2885", "2026-12-21T09:15:01", 100, 1000),
-        FakeScrip("2885", "2026-12-21T09:17:00", 102, 1010),
-        FakeScrip("2885", "2026-12-21T09:20:01", 103, 1025),
-    ])
-    client = FakeClient(ws)
-    candles = []
-    manager = KotakSFeedManager(
-        lambda: client, candles.append,
-        sdk_types_factory=lambda: (FakeScrip, lambda segment, token: (segment, token)),
-    )
+def test_manager_subscribes_only_validated_instruments_and_emits_completed_bar():
+    async def scenario():
+        ws = FakeWs([
+            FakeScrip("2885", "2026-12-21T09:15:01", 100, 1000),
+            FakeScrip("2885", "2026-12-21T09:17:00", 102, 1010),
+            FakeScrip("2885", "2026-12-21T09:20:01", 103, 1025),
+        ])
+        client = FakeClient(ws)
+        candles = []
+        manager = KotakSFeedManager(
+            lambda: client, candles.append,
+            sdk_types_factory=lambda: (FakeScrip, lambda segment, token: (segment, token)),
+        )
 
-    await manager.start([equity()])
-    await manager.wait()
-
-    assert ws.tokens == [("nse_cm", "2885")]
-    assert client.kwargs["max_subscriptions"] == 50
-    assert client.kwargs["max_reconnect_attempts"] == 5
-    assert len(candles) == 1
-    assert candles[0].complete is True
-    assert candles[0].close == 102
-    assert manager.status()["state"] == "disconnected"
-    assert manager.status()["live_execution_enabled"] is False
-
-
-@pytest.mark.asyncio
-async def test_manager_requires_authenticated_client():
-    manager = KotakSFeedManager(lambda: None)
-    with pytest.raises(RuntimeError, match="Connect Kotak"):
         await manager.start([equity()])
+        await manager.wait()
+
+        assert ws.tokens == [("nse_cm", "2885")]
+        assert client.kwargs["max_subscriptions"] == 50
+        assert client.kwargs["max_reconnect_attempts"] == 5
+        assert len(candles) == 1
+        assert candles[0].complete is True
+        assert candles[0].close == 102
+        assert manager.status()["state"] == "disconnected"
+        assert manager.status()["live_execution_enabled"] is False
+
+    asyncio.run(scenario())
 
 
-@pytest.mark.asyncio
-async def test_manager_rejects_unvalidated_or_duplicate_instruments():
-    manager = KotakSFeedManager(lambda: object())
-    with pytest.raises(ValueError, match="validated instrument-master"):
-        await manager.start([{"symbol": "FAKE", "token": "1"}])
-    with pytest.raises(ValueError, match="Duplicate"):
-        await manager.start([equity(), equity()])
+def test_manager_requires_authenticated_client():
+    async def scenario():
+        manager = KotakSFeedManager(lambda: None)
+        with pytest.raises(RuntimeError, match="Connect Kotak"):
+            await manager.start([equity()])
+    asyncio.run(scenario())
 
 
-@pytest.mark.asyncio
-async def test_manager_enforces_small_subscription_limit():
-    manager = KotakSFeedManager(lambda: object(), max_instruments=1)
-    with pytest.raises(ValueError, match="limited to 1"):
-        await manager.start([equity("1"), equity("2")])
+def test_manager_rejects_unvalidated_or_duplicate_instruments():
+    async def scenario():
+        manager = KotakSFeedManager(lambda: object())
+        with pytest.raises(ValueError, match="validated instrument-master"):
+            await manager.start([{"symbol": "FAKE", "token": "1"}])
+        with pytest.raises(ValueError, match="Duplicate"):
+            await manager.start([equity(), equity()])
+    asyncio.run(scenario())
 
 
-@pytest.mark.asyncio
-async def test_stop_cancels_feed_and_clears_status():
-    entered = __import__("asyncio").Event()
+def test_manager_enforces_small_subscription_limit():
+    async def scenario():
+        manager = KotakSFeedManager(lambda: object(), max_instruments=1)
+        with pytest.raises(ValueError, match="limited to 1"):
+            await manager.start([equity("1"), equity("2")])
+    asyncio.run(scenario())
 
-    class BlockingWs(FakeWs):
-        async def __aenter__(self):
-            entered.set()
-            return self
 
-        def __aiter__(self):
-            async def generate():
-                await __import__("asyncio").Event().wait()
-                if False:
-                    yield None
-            return generate()
+def test_stop_cancels_feed_and_clears_status():
+    async def scenario():
+        entered = asyncio.Event()
 
-    ws = BlockingWs([])
-    manager = KotakSFeedManager(
-        lambda: FakeClient(ws),
-        sdk_types_factory=lambda: (FakeScrip, lambda segment, token: (segment, token)),
-    )
-    await manager.start([equity()])
-    await entered.wait()
-    await manager.stop()
-    assert manager.status()["state"] == "stopped"
-    assert manager.status()["subscribed_instruments"] == 1
-    assert ws.closed is True
+        class BlockingWs(FakeWs):
+            async def __aenter__(self):
+                entered.set()
+                return self
+
+            def __aiter__(self):
+                async def generate():
+                    await asyncio.Event().wait()
+                    if False:
+                        yield None
+                return generate()
+
+        ws = BlockingWs([])
+        manager = KotakSFeedManager(
+            lambda: FakeClient(ws),
+            sdk_types_factory=lambda: (FakeScrip, lambda segment, token: (segment, token)),
+        )
+        await manager.start([equity()])
+        await entered.wait()
+        await manager.stop()
+        assert manager.status()["state"] == "stopped"
+        assert manager.status()["subscribed_instruments"] == 1
+        assert ws.closed is True
+
+    asyncio.run(scenario())
