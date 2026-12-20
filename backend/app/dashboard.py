@@ -74,6 +74,45 @@ $("disconnect").onclick=async()=>{
  try{const data=await post("/api/kotak/disconnect");$("mpinBox").classList.add("hidden");$("mpin").value="";show(data.message,true);}
  catch(e){show(e.message);}
 };
-async function refresh(){try{const s=await (await fetch("/api/kotak/status")).json();show(s.connected?"Connected — market-data session ready":s.login_pending?"Login step completed — MPIN validation required":"Not connected",s.connected);}catch(e){}}
+let selectedSymbols=[];
+async function refreshMaster(){
+ try{const data=await post("/api/kotak/instruments/refresh");show("Instrument master loaded: "+data.loaded,true);await searchInstruments();}
+ catch(e){show(e.message);}
+}
+async function searchInstruments(){
+ try{
+  const q=encodeURIComponent($("instrumentQuery").value);
+  const kind=encodeURIComponent($("instrumentKind").value);
+  const response=await fetch("/api/kotak/instruments?q="+q+"&kind="+kind+"&limit=100");
+  const data=await response.json();if(!response.ok)throw new Error(data.detail||"Unable to load instruments");
+  $("instrumentResults").innerHTML="";selectedSymbols=[];
+  data.items.forEach(item=>{
+   const label=document.createElement("label"),checkbox=document.createElement("input");
+   checkbox.type="checkbox";checkbox.value=item.symbol;checkbox.style.width="auto";
+   checkbox.onchange=()=>{
+    if(checkbox.checked){if(selectedSymbols.length>=50){checkbox.checked=false;show("Maximum 50 instruments");return;}selectedSymbols.push(item.symbol);}
+    else selectedSymbols=selectedSymbols.filter(x=>x!==item.symbol);
+   };
+   label.appendChild(checkbox);label.appendChild(document.createTextNode(" "+item.symbol+" — "+item.exchange+" — "+item.kind+(item.expiry?" — "+item.expiry:"")));
+   $("instrumentResults").appendChild(label);
+  });
+  if(!data.items.length)$("instrumentResults").textContent="No matching instruments.";
+ }catch(e){$("instrumentResults").textContent=e.message;}
+}
+$("refreshMaster").onclick=refreshMaster;
+$("searchInstruments").onclick=searchInstruments;
+$("startFeed").onclick=async()=>{
+ try{const data=await post("/api/kotak/feed/start",{symbols:selectedSymbols});$("feedStatus").textContent="Feed: "+data.subscribed_instruments+" instruments — starting";await refreshFeed();}
+ catch(e){$("feedStatus").textContent="Feed: "+e.message;}
+};
+$("stopFeed").onclick=async()=>{
+ try{await post("/api/kotak/feed/stop");await refreshFeed();}
+ catch(e){$("feedStatus").textContent="Feed: "+e.message;}
+};
+async function refreshFeed(){
+ try{const f=await (await fetch("/api/kotak/feed/status")).json();$("feedStatus").textContent="Feed: "+f.state+" | "+f.subscribed_instruments+" instruments | stale: "+f.stale;}
+ catch(e){$("feedStatus").textContent="Feed status unavailable";}
+}
+async function refresh(){try{const s=await (await fetch("/api/kotak/status")).json();show(s.connected?"Connected — market-data session ready":s.login_pending?"Login step completed — MPIN validation required":"Not connected",s.connected);await refreshFeed();}catch(e){}}
 refresh();
 </script></body></html>"""
