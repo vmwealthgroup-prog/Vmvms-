@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,8 +22,12 @@ def validate_candle(candle: Candle) -> None:
     if candle.timestamp.tzinfo is None or candle.timestamp.utcoffset() is None:
         raise ValueError("Candle timestamp must be timezone-aware")
     values = (candle.open, candle.high, candle.low, candle.close, candle.volume)
+    if any(not isfinite(value) for value in values):
+        raise ValueError("Candle values and volume must be finite numbers")
     if any(value < 0 for value in values):
         raise ValueError("Candle values and volume cannot be negative")
+    if min(candle.open, candle.high, candle.low, candle.close) <= 0:
+        raise ValueError("Candle prices must be greater than zero")
     if candle.low > min(candle.open, candle.close):
         raise ValueError("Candle low is above open or close")
     if candle.high < max(candle.open, candle.close):
