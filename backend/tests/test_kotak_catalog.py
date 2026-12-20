@@ -1,0 +1,38 @@
+import pytest
+
+from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
+
+
+def test_catalog_loads_only_valid_active_nse_rows_in_memory():
+    csv_text = (
+        "pSymbol,pGroup,pExchSeg,pSymbolName,pTrdSymbol,dTickSize ,lLotSize \n"
+        "11536,EQ,nse_cm,RELIANCE,RELIANCE-EQ,1,1\n"
+        "98765,,nse_fo,NIFTY,NIFTY27JAN27000CE,5,65\n"
+    )
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
+    count = catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+    assert count == 2
+    equities = catalog.search(kind="EQUITY")
+    assert equities[0].instrument.symbol == "RELIANCE"
+    options = catalog.search(query="NIFTY", kind="INDEX_OPTION")
+    assert options[0].instrument.token == "98765"
+    assert catalog.loaded_at is not None
+
+
+def test_catalog_rejects_empty_or_unknown_schema_without_replacing_existing():
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: "bad,data\nx,y\n")
+    with pytest.raises(ValueError):
+        catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+    assert catalog.count == 0
+
+
+def test_catalog_selection_resolves_only_current_catalogue_symbols():
+    csv_text = (
+        "pSymbol,pGroup,pExchSeg,pSymbolName,pTrdSymbol,dTickSize ,lLotSize \n"
+        "11536,EQ,nse_cm,RELIANCE,RELIANCE-EQ,1,1\n"
+    )
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
+    catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+    assert catalog.resolve_symbols(["RELIANCE-EQ"])[0].token == "11536"
+    with pytest.raises(ValueError):
+        catalog.resolve_symbols(["FAKE"])
