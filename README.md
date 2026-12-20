@@ -14,7 +14,7 @@ Independent research, scanning, backtesting and paper-trading application for NS
 
 ## Repository status
 
-The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker and automated tests. The application is an early foundation; it is not yet a complete scanner, strategy engine or production-ready trading system.
+The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker and automated tests. The application is an early foundation. It now includes a deterministic, pure-function momentum/first-pullback signal evaluator, but it is not yet connected to a market-data feed, scanner, option resolver, risk-sizing service, fill simulator or persistent storage. It is not production-ready.
 
 ## Run locally
 
@@ -46,6 +46,10 @@ Status: `http://127.0.0.1:8000/api/status`
 - `POST /api/paper/resume`
 
 Paper orders are in-memory placeholders at this stage; they are not yet filled or persisted. The market-data endpoint validates payloads and does not connect to a market-data provider.
+
+## Signal engine status
+
+`backend/app/strategy/signal_engine.py` evaluates one symbol at a time and requires at least 201 completed 5-minute candles. It checks VWAP/EMA alignment, RVOL threshold, pullback-volume contraction and a completed-candle breakout/breakdown confirmation. It returns a signal candidate only; it does not size, route or fill an order. RVOL is supplied by the caller and must be calculated from historical same-time-of-day volume samples. No signal should be interpreted as a recommendation or a guarantee of performance.
 
 ## Documentation
 
