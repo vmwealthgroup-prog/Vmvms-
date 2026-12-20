@@ -68,13 +68,13 @@ For cash equities, provide the equity candle stream. For index options, provide 
 `backend/app/market_data/instruments.py` parses a supplied CSV instrument-master export, validates required fields, builds an active NSE cash-equity universe, and resolves the nearest eligible NIFTY/BANKNIFTY index option expiry with one-strike-ITM preference (CE below spot; PE above spot). Expiry-day contracts are excluded by default. It does not fetch the master from an exchange or broker. Validate the actual broker's current instrument-master format and contract lot sizes before use.
 
 
-## Kotak Neo market-data integration
+## Kotak Neo dashboard connection
 
-VM-VMS uses the official Kotak Neo Python SDK (kotakneoapi 3.0.1 or later) through backend/app/market_data/kotak_provider.py. The adapter currently supports 5-minute historical OHLCV candles (maximum 30-day request window), quote snapshots batched at no more than 50 instruments per SDK request, and current scrip-master CSV URLs/downloads restricted to the official Kotak host.
+Open the local dashboard at `http://127.0.0.1:8000/`. Enter the Kotak Consumer Key, registered mobile number, UCC and current 6-digit authenticator TOTP. After TOTP login succeeds, enter the Kotak MPIN in the second step. The current official SDK flow is `totp_login(mobile_number, ucc, totp)` followed by `totp_validate(mpin)`; the older password / OTP flow and consumer-secret OAuth flow are not used.
 
-The adapter has no order placement, modification or cancellation methods. Historical data, quotes and scrip-master access are documented by Kotak as consumer-key-only functions that do not require completed TOTP/MPIN validation. The authenticated live SFeed WebSocket is a separate next integration step; quote snapshots are not a continuous tick stream.
+The connection credentials and SDK session are held in process memory only; they are not written to .env, a database, browser storage or logs. Disconnect clears the in-memory session. The credential endpoints reject non-loopback clients. Do not expose this local dashboard to the internet. Remote access requires a separately implemented authenticated HTTPS deployment. Restarting the backend clears the session and requires a new login.
 
-Set KOTAK_CONSUMER_KEY in your local, untracked .env file. Never commit or share the consumer key, MPIN, TOTP or TOTP seed. Do not enable live execution. The existing instrument parser must still be validated against the exact current Kotak NSE CM/NSE FO CSV schemas before production use.
+The Kotak adapter supports 5-minute historical OHLCV candles (maximum 30-day request window), quote snapshots batched at no more than 50 instruments per SDK request, and current scrip-master CSV URLs/downloads restricted to the official Kotak host. The SFeed WebSocket connection and tick-to-candle aggregation are the next integration step. This dashboard connection does not enable live order execution; VM-VMS remains PAPER-only.
 
 ## Signal engine
 
