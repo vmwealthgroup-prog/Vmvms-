@@ -1,17 +1,50 @@
 from datetime import datetime
+import ipaddress
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 from backend.app.config import get_settings
+from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
 from backend.app.market_data.models import Candle, validate_candle_batch
+from backend.app.market_data.kotak_auth import KotakSessionManager
+from backend.app.market_data.kotak_provider import KotakNeoMarketData
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
 paper_broker = PaperBroker(settings.trading_mode)
 if settings.global_kill_switch:
     paper_broker.pause_entries()
+
+
+def create_kotak_client(consumer_key: str):
+    return KotakNeoMarketData.from_consumer_key(consumer_key)._client
+
+
+kotak_sessions = KotakSessionManager(create_kotak_client)
+
+
+def require_local_request(request: Request):
+    host = request.client.host if request.client else ""
+    try:
+        is_local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        is_local = host == "testclient"
+    if not is_local:
+        raise HTTPException(status_code=403, detail="Kotak credential entry is local-only until authenticated HTTPS dashboard access is implemented.")
+
+
+class KotakLoginInput(BaseModel):
+    consumer_key: str = Field(min_length=1, max_length=512)
+    mobile_number: str = Field(min_length=8, max_length=20)
+    ucc: str = Field(min_length=1, max_length=64)
+    totp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class KotakMpinInput(BaseModel):
+    mpin: str = Field(min_length=1, max_length=32)
 
 
 class CandleInput(BaseModel):
@@ -26,6 +59,11 @@ class CandleInput(BaseModel):
     complete: bool = True
 
 
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    return DASHBOARD_HTML
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "vm-vms"}
@@ -34,31 +72,65 @@ def health():
 @app.get("/api/status")
 def status():
     return {
-        "mode": "PAPER",
-        "paper_trading_enabled": True,
-        "live_trading_enabled": False,
-        "live_order_adapter_enabled": False,
-        "confirmation_timeframe": "5m",
-        "intrabar_signals": False,
+        "mode": "PAPER", "paper_trading_enabled": True,
+        "live_trading_enabled": False, "live_order_adapter_enabled": False,
+        "confirmation_timeframe": "5m", "intrabar_signals": False,
         "kill_switch_enabled": settings.global_kill_switch or paper_broker.entries_paused,
         "paper_entries_paused": paper_broker.entries_paused,
-        "manual_order_api_enabled": False,
-        "resume_api_enabled": False,
+        "manual_order_api_enabled": False, "resume_api_enabled": False,
+        "kotak_connected": kotak_sessions.connected,
     }
+
+
+@app.get("/api/kotak/status")
+def kotak_status():
+    return {"connected": kotak_sessions.connected, "login_pending": kotak_sessions.login_pending,
+            "mode": "PAPER", "live_execution_enabled": False}
+
+
+@app.post("/api/kotak/login")
+def kotak_login(payload: KotakLoginInput, request: Request):
+    require_local_request(request)
+    try:
+        kotak_sessions.start_login(consumer_key=payload.consumer_key,
+            mobile_number=payload.mobile_number, ucc=payload.ucc, totp=payload.totp)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        # Do not return SDK exception text: it may contain request metadata.
+        raise HTTPException(status_code=502, detail="Kotak TOTP login failed. Verify details and try again.") from exc
+    return {"login_pending": True, "message": "TOTP accepted. Enter MPIN to complete connection."}
+
+
+@app.post("/api/kotak/validate")
+def kotak_validate(payload: KotakMpinInput, request: Request):
+    require_local_request(request)
+    try:
+        kotak_sessions.validate_mpin(payload.mpin)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Kotak MPIN validation failed. Start login again.") from exc
+    return {"connected": True, "message": "Kotak market-data session connected."}
+
+
+@app.post("/api/kotak/disconnect")
+def kotak_disconnect(request: Request):
+    require_local_request(request)
+    kotak_sessions.disconnect()
+    return {"connected": False, "message": "Kotak session cleared from VM-VMS memory."}
 
 
 @app.post("/api/market-data/validate")
 def validate_market_data(payload: list[CandleInput]):
     try:
-        candles = [
-            Candle(
-                symbol=item.symbol,
-                timestamp=datetime.fromisoformat(item.timestamp.replace("Z", "+00:00")),
-                open=item.open, high=item.high, low=item.low, close=item.close,
-                volume=item.volume, timeframe=item.timeframe, complete=item.complete,
-            )
-            for item in payload
-        ]
+        candles = [Candle(symbol=item.symbol,
+            timestamp=datetime.fromisoformat(item.timestamp.replace("Z", "+00:00")),
+            open=item.open, high=item.high, low=item.low, close=item.close,
+            volume=item.volume, timeframe=item.timeframe, complete=item.complete)
+            for item in payload]
         validate_candle_batch(candles)
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -73,18 +145,14 @@ def pause_paper_entries():
 
 @app.post("/api/paper/resume")
 def resume_paper_entries():
-    raise HTTPException(
-        status_code=409,
-        detail="Resume is disabled until authenticated human approval is implemented.",
-    )
+    raise HTTPException(status_code=409,
+        detail="Resume is disabled until authenticated human approval is implemented.")
 
 
 @app.post("/api/paper/orders")
 def create_paper_order():
-    raise HTTPException(
-        status_code=403,
-        detail="Direct order creation is disabled. Orders must pass the risk-gated paper pipeline.",
-    )
+    raise HTTPException(status_code=403,
+        detail="Direct order creation is disabled. Orders must pass the risk-gated paper pipeline.")
 
 
 @app.get("/api/paper/orders")
