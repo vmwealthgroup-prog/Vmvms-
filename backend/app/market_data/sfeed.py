@@ -85,12 +85,12 @@ class FiveMinuteCandleAggregator:
 
     def push(self, tick: NormalizedTick) -> list[Candle]:
         local = tick.timestamp.astimezone(IST)
-        bucket = self._bucket(local)
         symbol = tick.symbol
         key = f"{tick.exchange_segment}:{tick.instrument_token}"
         prior_tick = self._last_tick.get(key)
         if prior_tick is not None and local <= prior_tick:
             return []
+        bucket = self._bucket(local)
         if self._session_date.get(key) != local.date():
             self._bars.pop(key, None)
             self._last_cumulative.pop(key, None)
