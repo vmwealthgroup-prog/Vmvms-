@@ -1,0 +1,118 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend.app.market_data.models import Candle
+from backend.app.strategy.backtest import simulate_trade, summarize_performance
+from backend.app.strategy.risk import (
+    RiskConfig, RiskContext, TradeDirection, assess_trade,
+)
+
+
+def context(**kwargs):
+    defaults = dict(start_of_day_equity=100000, kill_switch_active=False)
+    defaults.update(kwargs)
+    return RiskContext(**defaults)
+
+
+def test_risk_sizes_cash_quantity_and_respects_risk_budget():
+    decision = assess_trade(
+        symbol="RELIANCE", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=104,
+        context=context(), estimated_cost_per_unit=0.1,
+    )
+    assert decision.approved
+    assert decision.quantity == 119
+    assert decision.planned_reward_risk == 2
+
+
+def test_option_risk_sizes_whole_lots_only():
+    decision = assess_trade(
+        symbol="NIFTY27JAN27000CE", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=90, target_price=120,
+        context=context(), lot_size=65,
+    )
+    assert decision.approved
+    assert decision.quantity % 65 == 0
+    assert decision.lots == decision.quantity // 65
+
+
+@pytest.mark.parametrize("ctx,reason", [
+    (context(kill_switch_active=True), "kill switch"),
+    (context(open_positions=2), "Maximum open positions"),
+    (context(consecutive_losses=2), "Consecutive-loss"),
+    (context(realized_pnl=-1000), "Maximum daily loss"),
+    (context(already_holding_symbol=True), "already exists"),
+])
+def test_risk_gates_fail_closed(ctx, reason):
+    decision = assess_trade(
+        symbol="ABC", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=104, context=ctx,
+    )
+    assert not decision.approved
+    assert reason.lower() in decision.reason.lower()
+
+
+def test_risk_rejects_reward_risk_below_two():
+    decision = assess_trade(
+        symbol="ABC", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=102,
+        context=context(),
+    )
+    assert not decision.approved
+    assert "reward/risk" in decision.reason
+
+
+def test_risk_rejects_invalid_long_geometry():
+    with pytest.raises(ValueError, match="LONG"):
+        assess_trade(
+            symbol="ABC", direction=TradeDirection.LONG,
+            entry_price=100, stop_price=101, target_price=105,
+            context=context(),
+        )
+
+
+def make_bar(i, o, h, l, c):
+    return Candle(
+        "ABC", datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc)
+        + timedelta(minutes=5 * i), o, h, l, c, 1000,
+    )
+
+
+def test_simulator_enters_next_bar_and_takes_target():
+    trades = simulate_trade(
+        [make_bar(0, 100, 101, 99, 100), make_bar(1, 100, 105, 99, 103)],
+        direction=TradeDirection.LONG, stop_price=98, target_price=104,
+        quantity=10, slippage_per_unit=0.1, fee_per_unit_per_side=0.05,
+    )
+    assert trades.entry_price == 100
+    assert trades.exit_price == 104
+    assert trades.exit_reason == "TARGET"
+    assert trades.net_pnl == pytest.approx(38.0)
+
+
+def test_simulator_assumes_stop_first_when_stop_and_target_both_hit():
+    trade = simulate_trade(
+        [make_bar(0, 100, 101, 99, 100), make_bar(1, 100, 105, 97, 101)],
+        direction=TradeDirection.LONG, stop_price=98, target_price=104,
+        quantity=1,
+    )
+    assert trade.exit_reason == "STOP"
+    assert trade.exit_price == 98
+
+
+def test_performance_summary_includes_costs_and_drawdown():
+    first = simulate_trade(
+        [make_bar(0, 100, 101, 99, 100), make_bar(1, 100, 105, 99, 103)],
+        direction=TradeDirection.LONG, stop_price=98, target_price=104, quantity=1,
+    )
+    second = simulate_trade(
+        [make_bar(0, 100, 101, 99, 100), make_bar(1, 100, 101, 97, 98)],
+        direction=TradeDirection.LONG, stop_price=98, target_price=104, quantity=1,
+    )
+    summary = summarize_performance([first, second])
+    assert summary.trades == 2
+    assert summary.wins == 1
+    assert summary.losses == 1
+    assert summary.net_pnl == pytest.approx(2.0)
+    assert summary.max_drawdown == pytest.approx(2.0)
