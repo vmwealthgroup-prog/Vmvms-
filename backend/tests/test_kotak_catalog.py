@@ -41,12 +41,12 @@ def test_catalog_resolves_unique_keys_and_rejects_ambiguous_symbols():
     csv_text = (
         "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize \\n"
         "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\\n"
-        "11537,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\\n"
+        "98765,,OPTIDX,nse_fo,RELIANCE,RELIANCE-EQ,CE,1790000000,2700000,5,65\\n"
     )
     catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
-    # Duplicate symbol rows are invalid even when tokens differ; unique keys
-    # still protect cross-segment collisions in the broader catalogue model.
-    with pytest.raises(ValueError, match="Duplicate instrument"):
-        catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+    catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
 
-
+    selected = catalog.resolve_keys(["NSE:11536", "NFO:98765"])
+    assert [item.token for item in selected] == ["11536", "98765"]
+    with pytest.raises(ValueError, match="ambiguous"):
+        catalog.resolve_symbols(["RELIANCE-EQ"])
