@@ -25,8 +25,21 @@ class PaperBroker:
         if trading_mode.upper() != "PAPER":
             raise ValueError("PaperBroker refuses non-PAPER execution mode")
         self._orders: dict[str, PaperOrder] = {}
+        self._entries_paused = False
+
+    @property
+    def entries_paused(self) -> bool:
+        return self._entries_paused
+
+    def pause_entries(self) -> None:
+        self._entries_paused = True
+
+    def resume_entries(self) -> None:
+        self._entries_paused = False
 
     def submit(self, symbol: str, side: OrderSide, quantity: int, limit_price: float | None = None) -> PaperOrder:
+        if self._entries_paused:
+            raise ValueError("Paper entries are paused by the kill switch")
         if not symbol.strip():
             raise ValueError("Symbol is required")
         if quantity <= 0:
