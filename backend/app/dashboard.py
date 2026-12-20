@@ -74,7 +74,7 @@ $("disconnect").onclick=async()=>{
  try{const data=await post("/api/kotak/disconnect");$("mpinBox").classList.add("hidden");$("mpin").value="";show(data.message,true);}
  catch(e){show(e.message);}
 };
-let selectedSymbols=[];
+let selectedKeys=[];
 async function refreshMaster(){
  try{const data=await post("/api/kotak/instruments/refresh");show("Instrument master loaded: "+data.loaded,true);await searchInstruments();}
  catch(e){show(e.message);}
@@ -85,13 +85,13 @@ async function searchInstruments(){
   const kind=encodeURIComponent($("instrumentKind").value);
   const response=await fetch("/api/kotak/instruments?q="+q+"&kind="+kind+"&limit=100");
   const data=await response.json();if(!response.ok)throw new Error(data.detail||"Unable to load instruments");
-  $("instrumentResults").innerHTML="";selectedSymbols=[];
+  $("instrumentResults").innerHTML="";selectedKeys=[];
   data.items.forEach(item=>{
    const label=document.createElement("label"),checkbox=document.createElement("input");
-   checkbox.type="checkbox";checkbox.value=item.symbol;checkbox.style.width="auto";
+   checkbox.type="checkbox";checkbox.value=item.key;checkbox.style.width="auto";
    checkbox.onchange=()=>{
-    if(checkbox.checked){if(selectedSymbols.length>=50){checkbox.checked=false;show("Maximum 50 instruments");return;}selectedSymbols.push(item.symbol);}
-    else selectedSymbols=selectedSymbols.filter(x=>x!==item.symbol);
+    if(checkbox.checked){if(selectedKeys.length>=50){checkbox.checked=false;show("Maximum 50 instruments");return;}selectedKeys.push(item.key);}
+    else selectedKeys=selectedKeys.filter(x=>x!==item.key);
    };
    label.appendChild(checkbox);label.appendChild(document.createTextNode(" "+item.symbol+" — "+item.exchange+" — "+item.kind+(item.expiry?" — "+item.expiry:"")));
    $("instrumentResults").appendChild(label);
@@ -102,7 +102,7 @@ async function searchInstruments(){
 $("refreshMaster").onclick=refreshMaster;
 $("searchInstruments").onclick=searchInstruments;
 $("startFeed").onclick=async()=>{
- try{const data=await post("/api/kotak/feed/start",{symbols:selectedSymbols});$("feedStatus").textContent="Feed: "+data.subscribed_instruments+" instruments — starting";await refreshFeed();}
+ try{const data=await post("/api/kotak/feed/start",{keys:selectedKeys});$("feedStatus").textContent="Feed: "+data.subscribed_instruments+" instruments — starting";await refreshFeed();}
  catch(e){$("feedStatus").textContent="Feed: "+e.message;}
 };
 $("stopFeed").onclick=async()=>{
