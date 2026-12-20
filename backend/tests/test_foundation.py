@@ -96,21 +96,28 @@ def test_health_and_status_endpoints():
     assert status["mode"] == "PAPER"
     assert status["live_trading_enabled"] is False
     assert status["live_order_adapter_enabled"] is False
+    assert status["paper_entries_paused"] is True
+    assert status["manual_order_api_enabled"] is False
+    assert status["resume_api_enabled"] is False
 
 
-def test_order_api_creates_paper_order():
+def test_manual_order_api_is_blocked():
     response = client.post("/api/paper/orders", json={
         "symbol": "RELIANCE", "side": "BUY", "quantity": 1
     })
-    assert response.status_code == 200
-    assert response.json()["status"] == "PENDING"
+    assert response.status_code == 403
+    assert "risk-gated" in response.json()["detail"]
+    assert client.get("/api/paper/orders").json() == []
 
 
-def test_pause_endpoint_blocks_order_until_resumed():
-    client.post("/api/paper/pause")
-    response = client.post("/api/paper/orders", json={
-        "symbol": "RELIANCE", "side": "BUY", "quantity": 1
-    })
+def test_resume_api_requires_future_authenticated_approval():
+    response = client.post("/api/paper/resume")
     assert response.status_code == 409
-    client.post("/api/paper/resume")
-    assert client.get("/api/status").json()["paper_entries_paused"] is False
+    assert paper_broker.entries_paused is True
+
+
+def test_pause_endpoint_keeps_kill_switch_engaged():
+    response = client.post("/api/paper/pause")
+    assert response.status_code == 200
+    assert response.json()["paused"] is True
+    assert client.get("/api/status").json()["paper_entries_paused"] is True
