@@ -61,6 +61,10 @@ class KotakMpinInput(BaseModel):
     mpin: str = Field(min_length=1, max_length=32)
 
 
+class KotakFeedStartInput(BaseModel):
+    symbols: list[str] = Field(min_length=1, max_length=50)
+
+
 class CandleInput(BaseModel):
     symbol: str
     timestamp: str
