@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend.app.market_data.instruments import Instrument, InstrumentKind, OptionRight, parse_instrument_rows
+from backend.app.market_data.instruments import OptionRight, parse_instrument_rows
 from backend.app.market_data.models import Candle
 from backend.app.strategy.scanner import ScannerConfig, scan_cash_candidate, scan_cash_universe, scan_index_option_candidate
 
@@ -16,6 +16,14 @@ def history(symbol="RELIANCE", count=205):
                              close - .05, close + .15, close - .15,
                              close, 1000))
     return result
+
+
+def flat_history(symbol="NIFTY", count=205):
+    start = datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc)
+    return [
+        Candle(symbol, start + timedelta(minutes=5*i), 27000, 27010, 26990, 27000, 1000)
+        for i in range(count)
+    ]
 
 
 def option_master():
@@ -62,7 +70,7 @@ def test_scanner_config_rejects_low_threshold_only_when_used():
 def test_option_scanner_requires_aligned_underlying_and_valid_contract():
     with pytest.raises(ValueError, match="no aligned"):
         scan_index_option_candidate(
-            option_master(), underlying="NIFTY", underlying_candles=history(),
+            option_master(), underlying="NIFTY", underlying_candles=flat_history(),
             spot_price=27000, as_of=date(2026, 12, 21), option_rvol=3,
             option_spread_pct=.1, option_average_turnover=10_000_000,
         )
