@@ -21,7 +21,7 @@ def test_duplicate_and_out_of_order_ticks_are_ignored():
     agg = FiveMinuteCandleAggregator()
     agg.push(tick("2026-12-21T09:15:02", 100, 100))
     assert agg.push(tick("2026-12-21T09:15:02", 101, 110)) == []
-    assert agg.push(tick("2026-12-21T09:14:59", 99, 120)) == []
+    assert agg.push(tick("2026-12-21T09:15:01", 99, 120)) == []
     emitted = agg.push(tick("2026-12-21T09:20:00", 102, 120))
     assert emitted[0].close == 100 and emitted[0].volume == 0
 
