@@ -67,6 +67,15 @@ For cash equities, provide the equity candle stream. For index options, provide 
 
 `backend/app/market_data/instruments.py` parses a supplied CSV instrument-master export, validates required fields, builds an active NSE cash-equity universe, and resolves the nearest eligible NIFTY/BANKNIFTY index option expiry with one-strike-ITM preference (CE below spot; PE above spot). Expiry-day contracts are excluded by default. It does not fetch the master from an exchange or broker. Validate the actual broker's current instrument-master format and contract lot sizes before use.
 
+
+## Kotak Neo market-data integration
+
+VM-VMS uses the official Kotak Neo Python SDK (kotakneoapi 3.0.1 or later) through backend/app/market_data/kotak_provider.py. The adapter currently supports 5-minute historical OHLCV candles (maximum 30-day request window), quote snapshots batched at no more than 50 instruments per SDK request, and current scrip-master CSV URLs/downloads restricted to the official Kotak host.
+
+The adapter has no order placement, modification or cancellation methods. Historical data, quotes and scrip-master access are documented by Kotak as consumer-key-only functions that do not require completed TOTP/MPIN validation. The authenticated live SFeed WebSocket is a separate next integration step; quote snapshots are not a continuous tick stream.
+
+Set KOTAK_CONSUMER_KEY in your local, untracked .env file. Never commit or share the consumer key, MPIN, TOTP or TOTP seed. Do not enable live execution. The existing instrument parser must still be validated against the exact current Kotak NSE CM/NSE FO CSV schemas before production use.
+
 ## Signal engine
 
 `backend/app/strategy/signal_engine.py` evaluates one symbol at a time and requires at least 201 completed 5-minute candles. It checks VWAP/EMA alignment, RVOL threshold, pullback-volume contraction and a completed-candle breakout/breakdown confirmation. RVOL is supplied by the caller and must be calculated from historical same-time-of-day volume samples.
