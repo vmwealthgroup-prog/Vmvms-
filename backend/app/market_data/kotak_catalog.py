@@ -78,16 +78,35 @@ class KotakInstrumentCatalog:
             found.append(CatalogItem(key, item))
         return sorted(found, key=lambda x: (x.instrument.kind.value, x.instrument.symbol))[:limit]
 
+    def resolve_keys(self, keys: list[str]) -> list[Instrument]:
+        """Resolve UI selections by unique exchange:token catalogue keys."""
+        if not keys or len(keys) > 50:
+            raise ValueError("Select between 1 and 50 catalogue instruments")
+        if len(set(keys)) != len(keys):
+            raise ValueError("Duplicate instrument selection")
+        result = []
+        for key in keys:
+            instrument = self._items.get(key)
+            if instrument is None:
+                raise ValueError("One or more selected instruments are not in the current validated catalogue")
+            result.append(instrument)
+        return result
+
     def resolve_symbols(self, symbols: list[str]) -> list[Instrument]:
+        """Compatibility helper; rejects ambiguous trading symbols."""
         if not symbols or len(symbols) > 50:
             raise ValueError("Select between 1 and 50 catalogue instruments")
-        wanted = set(symbols)
-        if len(wanted) != len(symbols):
+        if len(set(symbols)) != len(symbols):
             raise ValueError("Duplicate instrument selection")
-        result = [item for item in self._items.values() if item.symbol in wanted]
-        if len(result) != len(wanted):
+        matches = [item for item in self._items.values() if item.symbol in set(symbols)]
+        by_symbol: dict[str, list[Instrument]] = {}
+        for item in matches:
+            by_symbol.setdefault(item.symbol, []).append(item)
+        if any(len(by_symbol.get(symbol, [])) != 1 for symbol in symbols):
+            raise ValueError("Trading symbol selection is ambiguous; use unique catalogue keys")
+        if len(matches) != len(symbols):
             raise ValueError("One or more selected symbols are not in the current validated catalogue")
-        return result
+        return [by_symbol[symbol][0] for symbol in symbols]
 
     @property
     def loaded_at(self) -> str | None:
