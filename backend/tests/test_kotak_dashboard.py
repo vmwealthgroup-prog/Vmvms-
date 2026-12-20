@@ -55,7 +55,7 @@ def test_mpin_validation_requires_login():
 
 def test_invalid_totp_rejected_before_sdk(monkeypatch):
     from backend.app import main
-    monkeypatch.setattr(main, "create_kotak_client", factory)
+    monkeypatch.setattr(main.kotak_sessions, "_factory", factory)
     response = TestClient(app).post("/api/kotak/login", json={
         "consumer_key":"x", "mobile_number":"+919999999999", "ucc":"UCC123", "totp":"123"})
     assert response.status_code == 422
