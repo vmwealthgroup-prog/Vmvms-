@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from backend.app import main
 from backend.app.main import app, kotak_sessions
 
 class FakeNeo:
@@ -15,14 +16,15 @@ class FakeNeo:
     def logout(self):
         self.logged_out = True
 
-def setup_function():
-    kotak_sessions.disconnect()
-    app.state.neo_clients = []
-
 def factory(key):
     client = FakeNeo(key)
     app.state.neo_clients.append(client)
     return client
+
+def setup_function():
+    kotak_sessions.disconnect()
+    app.state.neo_clients = []
+    kotak_sessions._factory = factory
 
 def test_kotak_dashboard_is_served():
     response = TestClient(app).get("/")
@@ -30,9 +32,7 @@ def test_kotak_dashboard_is_served():
     assert "Kotak Neo" in response.text
     assert "localStorage" not in response.text
 
-def test_login_and_mpin_are_two_step_and_secrets_not_returned(monkeypatch):
-    from backend.app import main
-    monkeypatch.setattr(main.kotak_sessions, "_factory", factory)
+def test_login_and_mpin_are_two_step_and_secrets_not_returned():
     client = TestClient(app)
     first = client.post("/api/kotak/login", json={
         "consumer_key":"consumer-secret", "mobile_number":"+919999999999",
@@ -53,16 +53,12 @@ def test_mpin_validation_requires_login():
     response = TestClient(app).post("/api/kotak/validate", json={"mpin":"123456"})
     assert response.status_code == 409
 
-def test_invalid_totp_rejected_before_sdk(monkeypatch):
-    from backend.app import main
-    monkeypatch.setattr(main.kotak_sessions, "_factory", factory)
+def test_invalid_totp_rejected_before_sdk():
     response = TestClient(app).post("/api/kotak/login", json={
         "consumer_key":"x", "mobile_number":"+919999999999", "ucc":"UCC123", "totp":"123"})
     assert response.status_code == 422
 
-def test_disconnect_clears_session(monkeypatch):
-    from backend.app import main
-    monkeypatch.setattr(main, "create_kotak_client", factory)
+def test_disconnect_clears_session():
     client = TestClient(app)
     client.post("/api/kotak/login", json={"consumer_key":"x","mobile_number":"+919999999999","ucc":"UCC123","totp":"123456"})
     client.post("/api/kotak/validate", json={"mpin":"998877"})
