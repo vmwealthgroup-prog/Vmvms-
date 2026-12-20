@@ -1,0 +1,61 @@
+from datetime import datetime, timedelta, timezone
+
+from backend.app.execution.paper_broker import PaperBroker
+from backend.app.market_data.models import Candle
+from backend.app.strategy import paper_pipeline
+from backend.app.strategy.risk import RiskContext
+from backend.app.strategy.signal_engine import SignalSide, StrategySignal
+
+
+def make_candles():
+    start = datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc)
+    return [Candle("RELIANCE", start + timedelta(minutes=5*i), 100, 102, 99, 101, 1000) for i in range(201)]
+
+
+def fake_signal(candles, *, rvol, minimum_rvol):
+    last = candles[-1]
+    return StrategySignal(last.symbol, SignalSide.BUY, last.timestamp.isoformat(), 110, 100, rvol, "test")
+
+
+def test_pipeline_risk_approves_and_creates_pending_paper_order(monkeypatch):
+    candles = make_candles()
+    monkeypatch.setattr(paper_pipeline, "evaluate_momentum_pullback", fake_signal)
+    broker = PaperBroker()
+    result = paper_pipeline.run_paper_replay(
+        candles, rvol_by_timestamp={candles[-1].timestamp.isoformat(): 3},
+        start_of_day_equity=1_000_000, broker=broker,
+        risk_context=RiskContext(start_of_day_equity=1_000_000, kill_switch_active=False),
+    )
+    assert result.candles_replayed == 201
+    assert result.signals_evaluated == result.orders_submitted == 1
+    assert result.events[-1].event == "PAPER_ORDER_PENDING"
+    assert broker.list_orders()[0].status == "PENDING"
+
+
+def test_pipeline_defaults_to_kill_switch_active(monkeypatch):
+    candles = make_candles()
+    monkeypatch.setattr(paper_pipeline, "evaluate_momentum_pullback", fake_signal)
+    broker = PaperBroker()
+    result = paper_pipeline.run_paper_replay(
+        candles, rvol_by_timestamp={candles[-1].timestamp.isoformat(): 3},
+        start_of_day_equity=1_000_000, broker=broker,
+    )
+    assert result.orders_submitted == 0
+    assert result.events[-1].event == "RISK_REJECTED"
+    assert "kill switch" in result.events[-1].reason.lower()
+    assert broker.list_orders() == []
+
+
+def test_pipeline_respects_broker_pause(monkeypatch):
+    candles = make_candles()
+    monkeypatch.setattr(paper_pipeline, "evaluate_momentum_pullback", fake_signal)
+    broker = PaperBroker()
+    broker.pause_entries()
+    result = paper_pipeline.run_paper_replay(
+        candles, rvol_by_timestamp={candles[-1].timestamp.isoformat(): 3},
+        start_of_day_equity=1_000_000, broker=broker,
+        risk_context=RiskContext(start_of_day_equity=1_000_000, kill_switch_active=False),
+    )
+    assert result.orders_submitted == 0
+    assert result.events[-1].event == "BROKER_REJECTED"
+    assert broker.list_orders() == []
