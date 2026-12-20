@@ -1,9 +1,10 @@
+from datetime import datetime
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.app.config import get_settings
 from backend.app.execution.paper_broker import OrderSide, PaperBroker
-from backend.app.indicators.core import ema
 from backend.app.market_data.models import Candle, validate_candle_batch
 
 settings = get_settings()
@@ -44,13 +45,13 @@ def status():
         "live_order_adapter_enabled": False,
         "confirmation_timeframe": "5m",
         "intrabar_signals": False,
-        "global_kill_switch": settings.global_kill_switch,
+        "kill_switch_enabled": settings.global_kill_switch,
+        "paper_entries_paused": paper_broker.entries_paused,
     }
 
 
 @app.post("/api/market-data/validate")
 def validate_market_data(payload: list[CandleInput]):
-    from datetime import datetime
     try:
         candles = [
             Candle(
@@ -67,12 +68,24 @@ def validate_market_data(payload: list[CandleInput]):
     return {"valid": True, "candles": len(candles)}
 
 
+@app.post("/api/paper/pause")
+def pause_paper_entries():
+    paper_broker.pause_entries()
+    return {"paused": True}
+
+
+@app.post("/api/paper/resume")
+def resume_paper_entries():
+    paper_broker.resume_entries()
+    return {"paused": False}
+
+
 @app.post("/api/paper/orders")
 def create_paper_order(payload: PaperOrderInput):
     try:
         order = paper_broker.submit(payload.symbol, payload.side, payload.quantity, payload.limit_price)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=409 if paper_broker.entries_paused else 422, detail=str(exc)) from exc
     return order
 
 
