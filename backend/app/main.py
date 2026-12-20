@@ -1,5 +1,6 @@
 from datetime import datetime
 import ipaddress
+import logging
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -20,6 +21,10 @@ if settings.global_kill_switch:
 
 
 def create_kotak_client(consumer_key: str):
+    # The SDK can include request metadata in structured error logs.
+    # Disable its loggers before passing user credentials into the SDK.
+    logging.getLogger("neo_api_client").disabled = True
+    logging.getLogger("neo_api_client.rest").disabled = True
     return KotakNeoMarketData.from_consumer_key(consumer_key)._client
 
 
