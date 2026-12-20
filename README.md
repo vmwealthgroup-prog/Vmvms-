@@ -1,2 +1,58 @@
-# Vmvms-
-Volatility Momentum Scanner &amp; First Pullback Engine. Strategy breakdown – five pillars Pillar Original strategy My assessment 1. Volatility Stocks up 25% or more Strong momentum filter 2. Relative volume RVOL above 5 Strong participation confirmation 3. Supply/demand Low float, high volume Useful, but float alone is insufficient 
+# VM-VMS 1.0
+
+**Volatility Momentum Scanner & First-Pullback Engine**
+
+Independent research, scanning, backtesting and paper-trading application for NSE cash equities and index options.
+
+## Locked settings
+
+- NSE cash equities and index options.
+- Completed 5-minute candles only; no intrabar signal confirmation.
+- Volatility momentum + relative volume + first pullback.
+- Paper trading only. Live execution flags are rejected at startup.
+- No live broker order adapter or live order endpoint is included.
+
+## Repository status
+
+The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker and automated tests. The application is an early foundation; it is not yet a complete scanner, strategy engine or production-ready trading system.
+
+## Run locally
+
+From the repository root:
+
+```bash
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+# Git Bash:
+source .venv/Scripts/activate
+python -m pip install -r backend/requirements.txt
+python -m pytest
+uvicorn backend.app.main:app --reload
+```
+
+Health check: `http://127.0.0.1:8000/api/health`
+
+Status: `http://127.0.0.1:8000/api/status`
+
+## API foundation
+
+- `GET /api/health`
+- `GET /api/status`
+- `POST /api/market-data/validate`
+- `POST /api/paper/orders`
+- `GET /api/paper/orders`
+- `POST /api/paper/pause`
+- `POST /api/paper/resume`
+
+Paper orders are in-memory placeholders at this stage; they are not yet filled or persisted. The market-data endpoint validates payloads and does not connect to a market-data provider.
+
+## Documentation
+
+- [Strategy specification](docs/strategy-spec.md)
+- [System architecture](docs/architecture.md)
+- [Implementation roadmap and QA](docs/implementation-roadmap.md)
+
+## Safety
+
+VM-VMS 1.0 is paper-only. It must not submit orders to a broker. A future live-trading project, if ever considered, requires a separate implementation, regulatory and broker review, explicit authorization, and independent safety validation.
