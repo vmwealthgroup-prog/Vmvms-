@@ -13,7 +13,7 @@ def test_catalog_loads_only_valid_active_nse_rows_in_memory():
     count = catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
     assert count == 2
     equities = catalog.search(kind="EQUITY")
-    assert equities[0].instrument.symbol == "RELIANCE"
+    assert equities[0].instrument.symbol == "RELIANCE-EQ"
     options = catalog.search(query="NIFTY", kind="INDEX_OPTION")
     assert options[0].instrument.token == "98765"
     assert catalog.loaded_at is not None
