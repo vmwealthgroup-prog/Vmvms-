@@ -14,7 +14,7 @@ Independent research, scanning, backtesting and paper-trading application for NS
 
 ## Repository status
 
-The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker and automated tests. The application is an early foundation. It now includes a deterministic, pure-function momentum/first-pullback signal evaluator, but it is not yet connected to a market-data feed, scanner, option resolver, risk-sizing service, fill simulator or persistent storage. It is not production-ready.
+The current implementation branch is `feature/vms-foundation`. It contains the strategy specification, architecture, implementation roadmap, initial FastAPI service, candle validation, indicator primitives, in-memory paper broker, NSE instrument-master parser, deterministic signal evaluator, offline CSV candle loader and chronological replay. The application remains an early foundation. It is not connected to a live market-data feed, broker, scanner scheduler, risk-sizing service, fill simulator or persistent storage. It is not production-ready.
 
 ## Run locally
 
@@ -46,6 +46,12 @@ Status: `http://127.0.0.1:8000/api/status`
 - `POST /api/paper/resume`
 
 Paper orders are in-memory placeholders at this stage; they are not yet filled or persisted. The market-data endpoint validates payloads and does not connect to a market-data provider.
+
+## Historical candle ingestion and replay
+
+`backend/app/market_data/replay.py` loads a local CSV containing one symbol's OHLCV data. Required columns are `symbol,timestamp,open,high,low,close,volume`; optional columns are `timeframe,complete`. Timestamps must be timezone-aware and aligned to 5-minute boundaries. Rows must be chronological, unique, valid and complete.
+
+`replay_completed_candles()` yields one `ReplayStep` per candle. Each step's history contains only candles up to and including that step, preventing the replay interface from exposing future candles to a strategy evaluator. Replay is offline and does not create paper orders.
 
 ## NSE instrument master status
 
