@@ -5,9 +5,9 @@ from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 
 def test_catalog_loads_only_valid_active_nse_rows_in_memory():
     csv_text = (
-        "pSymbol,pGroup,pExchSeg,pSymbolName,pTrdSymbol,dTickSize ,lLotSize \n"
-        "11536,EQ,nse_cm,RELIANCE,RELIANCE-EQ,1,1\n"
-        "98765,,nse_fo,NIFTY,NIFTY27JAN27000CE,5,65\n"
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize \n"
+        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\n"
+        "98765,,OPTIDX,nse_fo,NIFTY,NIFTY27JAN27000CE,CE,1790000000,2700000,5,65\n"
     )
     catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
     count = catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
@@ -28,8 +28,8 @@ def test_catalog_rejects_empty_or_unknown_schema_without_replacing_existing():
 
 def test_catalog_selection_resolves_only_current_catalogue_symbols():
     csv_text = (
-        "pSymbol,pGroup,pExchSeg,pSymbolName,pTrdSymbol,dTickSize ,lLotSize \n"
-        "11536,EQ,nse_cm,RELIANCE,RELIANCE-EQ,1,1\n"
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize \n"
+        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\n"
     )
     catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
     catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
