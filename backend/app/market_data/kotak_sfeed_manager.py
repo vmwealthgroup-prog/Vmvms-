@@ -78,6 +78,7 @@ class KotakSFeedManager:
         self._ws: Any | None = None
         self._state = "stopped"
         self._selected_count = 0
+        self._connected_at: datetime | None = None
         self._last_message_at: datetime | None = None
         self._last_candle_at: datetime | None = None
         self._last_error_type: str | None = None
@@ -91,6 +92,7 @@ class KotakSFeedManager:
         selected = _validated_instruments(instruments, self._max_instruments)
         self._aggregator.flush()
         self._selected_count = len(selected)
+        self._connected_at = None
         self._last_message_at = None
         self._last_candle_at = None
         self._last_error_type = None
@@ -120,12 +122,20 @@ class KotakSFeedManager:
             async with self._ws as ws:
                 await ws.subscribe_scrips(tokens)
                 self._state = "connected"
+                if self._connected_at is None:
+                    self._connected_at = datetime.now(timezone.utc)
                 async for message in ws:
                     if not isinstance(message, scrip_type):
                         continue
-                    tick = normalize_sfeed_tick(message)
+                    try:
+                        tick = normalize_sfeed_tick(message)
+                        completed = self._aggregator.push(tick)
+                    except ValueError:
+                        # Ignore malformed, timestamp-less and out-of-session packets;
+                        # one bad market-data message must not tear down the feed.
+                        continue
                     self._last_message_at = datetime.now(timezone.utc)
-                    for candle in self._aggregator.push(tick):
+                    for candle in completed:
                         self._last_candle_at = candle.timestamp.astimezone(timezone.utc)
                         if self._on_candle is not None:
                             result = self._on_candle(candle)
@@ -147,6 +157,7 @@ class KotakSFeedManager:
     def _mark_connected(self) -> None:
         if self._state not in {"stopping", "stopped"}:
             self._state = "connected"
+            self._connected_at = datetime.now(timezone.utc)
 
     def _mark_reconnecting(self) -> None:
         if self._state not in {"stopping", "stopped"}:
@@ -180,9 +191,8 @@ class KotakSFeedManager:
 
     def status(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
-        age = None if self._last_message_at is None else max(
-            0.0, (now - self._last_message_at).total_seconds()
-        )
+        reference = self._last_message_at or self._connected_at
+        age = None if reference is None else max(0.0, (now - reference).total_seconds())
         connected = self._state == "connected"
         return {
             "state": self._state,
