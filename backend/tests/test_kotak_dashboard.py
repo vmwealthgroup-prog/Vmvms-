@@ -43,7 +43,11 @@ def test_login_and_mpin_are_two_step_and_secrets_not_returned():
     assert second.status_code == 200
     assert second.json() == {"connected": True, "message": "Kotak market-data session connected."}
     status = client.get("/api/kotak/status").json()
-    assert status == {"connected": True, "login_pending": False, "mode":"PAPER", "live_execution_enabled":False}
+    assert status["connected"] is True
+    assert status["login_pending"] is False
+    assert status["mode"] == "PAPER"
+    assert status["live_execution_enabled"] is False
+    assert status["market_feed"]["state"] == "stopped"
     assert "consumer-secret" not in str(first.json())
     assert "trade-token" not in str(status)
     assert app.state.neo_clients[0].login_args["totp"] == "123456"
@@ -65,3 +69,13 @@ def test_disconnect_clears_session():
     result = client.post("/api/kotak/disconnect")
     assert result.status_code == 200
     assert client.get("/api/kotak/status").json()["connected"] is False
+
+
+def test_feed_status_endpoint_is_sanitized_and_paper_only():
+    response = TestClient(app).get("/api/kotak/feed/status")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["state"] == "stopped"
+    assert data["market_data_only"] is True
+    assert data["live_execution_enabled"] is False
+    assert "token" not in data
