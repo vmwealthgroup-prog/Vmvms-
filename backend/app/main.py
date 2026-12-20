@@ -1,15 +1,17 @@
 from datetime import datetime
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from backend.app.config import get_settings
-from backend.app.execution.paper_broker import OrderSide, PaperBroker
+from backend.app.execution.paper_broker import PaperBroker
 from backend.app.market_data.models import Candle, validate_candle_batch
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
 paper_broker = PaperBroker(settings.trading_mode)
+if settings.global_kill_switch:
+    paper_broker.pause_entries()
 
 
 class CandleInput(BaseModel):
@@ -22,13 +24,6 @@ class CandleInput(BaseModel):
     volume: float
     timeframe: str = "5m"
     complete: bool = True
-
-
-class PaperOrderInput(BaseModel):
-    symbol: str
-    side: OrderSide
-    quantity: int = Field(gt=0)
-    limit_price: float | None = Field(default=None, gt=0)
 
 
 @app.get("/api/health")
@@ -45,8 +40,10 @@ def status():
         "live_order_adapter_enabled": False,
         "confirmation_timeframe": "5m",
         "intrabar_signals": False,
-        "kill_switch_enabled": settings.global_kill_switch,
+        "kill_switch_enabled": settings.global_kill_switch or paper_broker.entries_paused,
         "paper_entries_paused": paper_broker.entries_paused,
+        "manual_order_api_enabled": False,
+        "resume_api_enabled": False,
     }
 
 
@@ -76,17 +73,18 @@ def pause_paper_entries():
 
 @app.post("/api/paper/resume")
 def resume_paper_entries():
-    paper_broker.resume_entries()
-    return {"paused": False}
+    raise HTTPException(
+        status_code=409,
+        detail="Resume is disabled until authenticated human approval is implemented.",
+    )
 
 
 @app.post("/api/paper/orders")
-def create_paper_order(payload: PaperOrderInput):
-    try:
-        order = paper_broker.submit(payload.symbol, payload.side, payload.quantity, payload.limit_price)
-    except ValueError as exc:
-        raise HTTPException(status_code=409 if paper_broker.entries_paused else 422, detail=str(exc)) from exc
-    return order
+def create_paper_order():
+    raise HTTPException(
+        status_code=403,
+        detail="Direct order creation is disabled. Orders must pass the risk-gated paper pipeline.",
+    )
 
 
 @app.get("/api/paper/orders")
