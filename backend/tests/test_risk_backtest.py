@@ -32,7 +32,7 @@ def test_option_risk_sizes_whole_lots_only():
         entry_price=100, stop_price=90, target_price=120,
         # At ₹100,000 equity the 0.25% budget is ₹250, below one
         # 65-unit lot at ₹10 risk/unit. Use ₹300,000 so one lot fits.
-        context(start_of_day_equity=300000), lot_size=65,
+        context=context(start_of_day_equity=300000), lot_size=65,
     )
     assert decision.approved
     assert decision.quantity == 65
