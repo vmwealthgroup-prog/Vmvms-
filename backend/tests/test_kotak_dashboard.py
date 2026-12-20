@@ -32,7 +32,7 @@ def test_kotak_dashboard_is_served():
 
 def test_login_and_mpin_are_two_step_and_secrets_not_returned(monkeypatch):
     from backend.app import main
-    monkeypatch.setattr(main, "create_kotak_client", factory)
+    monkeypatch.setattr(main.kotak_sessions, "_factory", factory)
     client = TestClient(app)
     first = client.post("/api/kotak/login", json={
         "consumer_key":"consumer-secret", "mobile_number":"+919999999999",
