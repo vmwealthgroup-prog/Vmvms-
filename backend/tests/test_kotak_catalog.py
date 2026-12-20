@@ -38,11 +38,11 @@ def test_catalog_selection_resolves_only_current_catalogue_symbols():
         catalog.resolve_symbols(["FAKE"])
 
 def test_catalog_resolves_unique_keys_and_rejects_ambiguous_symbols():
-    csv_text = (
-        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize \\n"
-        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1\\n"
-        "98765,,OPTIDX,nse_fo,RELIANCE,RELIANCE-EQ,CE,1790000000,2700000,5,65\\n"
-    )
+    csv_text = "\\n".join([
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize",
+        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1",
+        "98765,,OPTIDX,nse_fo,RELIANCE,RELIANCE-EQ,CE,1790000000,2700000,5,65",
+    ])
     catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
     catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
 
