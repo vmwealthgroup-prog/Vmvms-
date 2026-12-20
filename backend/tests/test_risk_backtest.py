@@ -30,11 +30,25 @@ def test_option_risk_sizes_whole_lots_only():
     decision = assess_trade(
         symbol="NIFTY27JAN27000CE", direction=TradeDirection.LONG,
         entry_price=100, stop_price=90, target_price=120,
-        context=context(), lot_size=65,
+        # At ₹100,000 equity the 0.25% budget is ₹250, below one
+        # 65-unit lot at ₹10 risk/unit. Use ₹300,000 so one lot fits.
+        context(start_of_day_equity=300000), lot_size=65,
     )
     assert decision.approved
+    assert decision.quantity == 65
     assert decision.quantity % 65 == 0
-    assert decision.lots == decision.quantity // 65
+    assert decision.lots == 1
+
+
+def test_option_risk_rejects_lot_larger_than_risk_budget():
+    decision = assess_trade(
+        symbol="NIFTY27JAN27000CE", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=90, target_price=120,
+        context=context(), lot_size=65,
+    )
+    assert not decision.approved
+    assert decision.quantity == 0
+    assert "insufficient" in decision.reason.lower()
 
 
 @pytest.mark.parametrize("ctx,reason", [
