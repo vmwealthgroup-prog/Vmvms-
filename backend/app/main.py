@@ -12,6 +12,7 @@ from backend.app.execution.paper_broker import PaperBroker
 from backend.app.market_data.models import Candle, validate_candle_batch
 from backend.app.market_data.kotak_auth import KotakSessionManager
 from backend.app.market_data.kotak_provider import KotakNeoMarketData
+from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -29,6 +30,12 @@ def create_kotak_client(consumer_key: str):
 
 
 kotak_sessions = KotakSessionManager(create_kotak_client)
+kotak_sfeed = KotakSFeedManager(lambda: kotak_sessions.client)
+
+
+@app.on_event("shutdown")
+async def stop_kotak_sfeed_on_shutdown():
+    await kotak_sfeed.stop()
 
 
 def require_local_request(request: Request):
@@ -84,18 +91,26 @@ def status():
         "paper_entries_paused": paper_broker.entries_paused,
         "manual_order_api_enabled": False, "resume_api_enabled": False,
         "kotak_connected": kotak_sessions.connected,
+        "market_feed": kotak_sfeed.status(),
     }
 
 
 @app.get("/api/kotak/status")
 def kotak_status():
     return {"connected": kotak_sessions.connected, "login_pending": kotak_sessions.login_pending,
-            "mode": "PAPER", "live_execution_enabled": False}
+            "mode": "PAPER", "live_execution_enabled": False,
+            "market_feed": kotak_sfeed.status()}
+
+
+@app.get("/api/kotak/feed/status")
+def kotak_feed_status():
+    return kotak_sfeed.status()
 
 
 @app.post("/api/kotak/login")
-def kotak_login(payload: KotakLoginInput, request: Request):
+async def kotak_login(payload: KotakLoginInput, request: Request):
     require_local_request(request)
+    await kotak_sfeed.stop()
     try:
         kotak_sessions.start_login(consumer_key=payload.consumer_key,
             mobile_number=payload.mobile_number, ucc=payload.ucc, totp=payload.totp)
@@ -122,8 +137,9 @@ def kotak_validate(payload: KotakMpinInput, request: Request):
 
 
 @app.post("/api/kotak/disconnect")
-def kotak_disconnect(request: Request):
+async def kotak_disconnect(request: Request):
     require_local_request(request)
+    await kotak_sfeed.stop()
     kotak_sessions.disconnect()
     return {"connected": False, "message": "Kotak session cleared from VM-VMS memory."}
 
