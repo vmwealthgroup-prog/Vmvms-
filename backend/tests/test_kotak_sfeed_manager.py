@@ -68,7 +68,11 @@ def equity(token="2885"):
 
 def test_manager_subscribes_only_validated_instruments_and_emits_completed_bar():
     async def scenario():
+        invalid = FakeScrip("2885", "2026-12-21T09:15:01", 99, 990)
+        invalid.last_update_time = 0  # SDK sentinel: no exchange update timestamp yet
+        invalid.last_trade_time = 0
         ws = FakeWs([
+            invalid,
             FakeScrip("2885", "2026-12-21T09:15:01", 100, 1000),
             FakeScrip("2885", "2026-12-21T09:17:00", 102, 1010),
             FakeScrip("2885", "2026-12-21T09:20:01", 103, 1025),
