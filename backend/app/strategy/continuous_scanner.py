@@ -6,12 +6,13 @@ quality inputs or a valid risk context are unavailable.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import RLock
 from typing import Callable, Mapping
 
 from backend.app.execution.paper_broker import PaperBroker, OrderSide
+from backend.app.execution.models import OrderStatus
 from backend.app.market_data.history_store import CandleHistoryStore
 from backend.app.market_data.models import Candle
 from backend.app.market_data.quality import MarketQualityStore
@@ -138,6 +139,26 @@ class ContinuousPaperScanner:
                 "broker_execution_enabled": False,
             }
 
+    def _risk_context_with_pending_orders(self, context: RiskContext, symbol: str) -> RiskContext:
+        """Count outstanding paper entries against position and duplicate-symbol gates."""
+        active_statuses = {
+            OrderStatus.PENDING,
+            OrderStatus.PARTIALLY_FILLED,
+            OrderStatus.CANCEL_PENDING,
+        }
+        active_orders = [
+            order for order in self.broker.list_orders()
+            if order.status in active_statuses
+        ]
+        return replace(
+            context,
+            open_positions=context.open_positions + len(active_orders),
+            already_holding_symbol=(
+                context.already_holding_symbol
+                or any(order.symbol == symbol for order in active_orders)
+            ),
+        )
+
     def on_completed_candle(self, candle: Candle) -> dict[str, object] | None:
         """Append one real completed candle and evaluate it at most once."""
         try:
@@ -211,7 +232,9 @@ class ContinuousPaperScanner:
                 entry, stop = signal.trigger_price, signal.invalidation_price
                 distance = abs(entry - stop)
                 target = entry + distance * config.target_r_multiple if direction is TradeDirection.LONG else entry - distance * config.target_r_multiple
-                context = self.risk_context_provider()
+                context = self._risk_context_with_pending_orders(
+                    self.risk_context_provider(), signal.symbol
+                )
                 daily_pct = config.max_daily_loss_rupees / config.start_of_day_equity * 100
                 risk_config = RiskConfig(
                     risk_per_trade_pct=config.risk_per_trade_pct,
