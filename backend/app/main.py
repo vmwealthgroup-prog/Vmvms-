@@ -20,6 +20,7 @@ from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
 from backend.app.market_data.tick_stream import TickStreamHub
 from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 from backend.app.market_data.volume_baseline import calculate_relative_volume
+from backend.app.market_data.quality import MarketQualitySnapshot, MarketQualityStore
 from backend.app.market_data.nse_bhavcopy import average_actual_turnover
 from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
@@ -50,6 +51,7 @@ kotak_sfeed = KotakSFeedManager(
 )
 kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
+market_quality_store = MarketQualityStore(max_age_seconds=30)
 strategy_config_store = StrategyConfigStore(settings.paper_database_path)
 
 
@@ -99,6 +101,12 @@ class NSETurnoverInput(BaseModel):
     to_date: date
     series: str = Field(default="EQ", min_length=1, max_length=8)
     minimum_sessions: int = Field(default=10, ge=1, le=31)
+
+class MarketQualityRefreshInput(BaseModel):
+    key: str = Field(min_length=1, max_length=256)
+    turnover_from_date: date
+    turnover_to_date: date
+    minimum_turnover_sessions: int = Field(default=10, ge=10, le=31)
 
 class KotakFiveMinuteHistoryInput(BaseModel):
     key: str = Field(min_length=1, max_length=256)
@@ -499,6 +507,90 @@ def fetch_kotak_daily_history(payload: KotakDailyHistoryInput, request: Request)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Kotak daily-history request failed. Check the session, date range and instrument.") from exc
+
+
+@app.post("/api/market-data/quality/refresh")
+def refresh_market_quality(payload: MarketQualityRefreshInput, request: Request):
+    """Build one real NSE-equity quality snapshot; missing inputs fail closed."""
+    require_local_request(request)
+    if not kotak_sessions.connected or kotak_sessions.client is None:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing market quality.")
+    if payload.turnover_to_date < payload.turnover_from_date:
+        raise HTTPException(status_code=422, detail="Turnover date range is invalid.")
+    if (payload.turnover_to_date - payload.turnover_from_date).days > 180:
+        raise HTTPException(status_code=422, detail="Turnover baseline range cannot exceed 180 days.")
+    try:
+        instruments = kotak_catalog.resolve_keys([payload.key])
+        if len(instruments) != 1:
+            raise ValueError("Exactly one catalogue instrument is required.")
+        instrument = instruments[0]
+        if instrument.kind.value != "EQUITY" or instrument.exchange != "NSE":
+            raise HTTPException(status_code=422, detail="Quality refresh currently supports NSE cash equities only.")
+        history = market_candle_store.get(instrument.symbol)
+        if len(history) < 201:
+            raise HTTPException(status_code=409, detail="At least 201 completed 5-minute candles are required before quality refresh.")
+        rvol_result = calculate_relative_volume(history, lookback_sessions=20, minimum_sessions=10)
+        if rvol_result is None:
+            raise HTTPException(status_code=409, detail="RVOL unavailable: need at least 10 prior sessions with the matching 5-minute time slot.")
+        provider = KotakNeoMarketData(kotak_sessions.client)
+        quote_rows = provider.fetch_normalized_quotes([{
+            "instrument_token": instrument.token, "exchange_segment": "nse_cm"
+        }])
+        if len(quote_rows) != 1:
+            raise HTTPException(status_code=502, detail="Kotak did not return exactly one quote for the selected instrument.")
+        quote = quote_rows[0]
+        if quote.get("observed_at") is None or quote.get("daily_move_pct") is None or quote.get("bid") is None or quote.get("ask") is None:
+            raise HTTPException(status_code=409, detail="Kotak quote is missing timestamp, daily move or best bid/ask.")
+        turnover_rows = nse_turnover_cache.get(
+            instrument.symbol, "EQ", payload.turnover_from_date, payload.turnover_to_date
+        )
+        downloader = None
+        try:
+            if turnover_rows is None:
+                downloader = NSEBhavcopyDownloader()
+                turnover_rows = tuple(downloader.fetch_range(
+                    payload.turnover_from_date, payload.turnover_to_date,
+                    symbol=instrument.symbol, series="EQ",
+                ))
+                nse_turnover_cache.put(
+                    instrument.symbol, "EQ", payload.turnover_from_date,
+                    payload.turnover_to_date, turnover_rows,
+                )
+        finally:
+            if downloader is not None:
+                downloader.close()
+        average_turnover = average_actual_turnover(
+            turnover_rows, minimum_sessions=payload.minimum_turnover_sessions
+        )
+        if average_turnover is None:
+            raise HTTPException(status_code=409, detail="NSE-reported average turnover unavailable: insufficient actual trading sessions.")
+        observed_at = datetime.fromisoformat(quote["observed_at"])
+        snapshot = MarketQualitySnapshot(
+            symbol=instrument.symbol, observed_at=observed_at,
+            source="kotak_quote+nse_bhavcopy+completed_5m_rvol",
+            daily_move_pct=float(quote["daily_move_pct"]),
+            rvol=float(rvol_result.rvol), bid=float(quote["bid"]),
+            ask=float(quote["ask"]), average_turnover=float(average_turnover),
+        )
+        market_quality_store.update(snapshot)
+        return {
+            "available": True, "quality_ready": True, "symbol": instrument.symbol,
+            "observed_at": snapshot.observed_at.isoformat(),
+            "daily_move_pct": snapshot.daily_move_pct, "rvol": snapshot.rvol,
+            "rvol_sessions_used": rvol_result.sessions_used,
+            "bid": snapshot.bid, "ask": snapshot.ask,
+            "spread_pct": snapshot.spread_pct,
+            "average_turnover": snapshot.average_turnover,
+            "turnover_source": "nse_cm_udiff_bhavcopy",
+            "source": snapshot.source, "scanner_connected": False,
+            "live_execution_enabled": False,
+        }
+    except HTTPException:
+        raise
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Market-quality refresh failed. Verify Kotak quote, NSE turnover access and history.") from exc
 
 
 @app.post("/api/market-data/nse/turnover")
