@@ -1,0 +1,82 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend.app.execution.paper_broker import PaperBroker
+from backend.app.market_data.history_store import CandleHistoryStore
+from backend.app.market_data.models import Candle
+from backend.app.market_data.quality import MarketQualitySnapshot, MarketQualityStore
+from backend.app.strategy.continuous_scanner import ContinuousPaperScanner, ScannerRuntimeConfig
+from backend.app.strategy.risk import RiskContext
+
+
+def config():
+    return ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=10, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
+    )
+
+
+def candle(index):
+    stamp = datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc) + timedelta(minutes=5 * index)
+    close = 100 + index * 0.1
+    return Candle("RELIANCE", stamp, close - .05, close + .1, close - .1, close, 1000)
+
+
+def make_scanner(broker=None):
+    return ContinuousPaperScanner(
+        history=CandleHistoryStore(), quality=MarketQualityStore(),
+        broker=broker or PaperBroker(),
+        config_provider=config,
+        risk_context_provider=lambda: RiskContext(
+            start_of_day_equity=100000, kill_switch_active=False
+        ),
+    )
+
+
+def test_scanner_requires_explicit_start_and_stays_paper_only():
+    scanner = make_scanner()
+    assert scanner.status()["running"] is False
+    scanner.start()
+    assert scanner.status()["running"] is True
+    assert scanner.status()["mode"] == "PAPER"
+    assert scanner.status()["live_execution_enabled"] is False
+    assert scanner.status()["broker_execution_enabled"] is False
+
+
+def test_scanner_prevents_concurrent_start():
+    scanner = make_scanner()
+    scanner.start()
+    with pytest.raises(RuntimeError, match="already running"):
+        scanner.start()
+
+
+def test_scanner_requires_fresh_quality_inputs_before_signal_evaluation():
+    scanner = make_scanner()
+    scanner.start()
+    result = None
+    for index in range(201):
+        result = scanner.on_completed_candle(candle(index))
+    assert result["event"] == "QUALITY_UNAVAILABLE"
+    assert scanner.status()["orders"] == 0
+
+
+def test_scanner_stop_and_kill_switch_pause_paper_entries():
+    broker = PaperBroker()
+    scanner = make_scanner(broker)
+    scanner.start()
+    scanner.stop()
+    assert scanner.status()["running"] is False
+    scanner.clear_kill_switch()
+    scanner.activate_kill_switch()
+    assert scanner.status()["kill_switch_active"] is True
+    assert broker.entries_paused is True
+
+
+def test_scanner_runtime_config_rejects_invalid_risk_budget():
+    invalid = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=1000,
+        max_daily_loss_rupees=1000, max_open_positions=1, target_r_multiple=2,
+    )
+    with pytest.raises(ValueError, match="below"):
+        invalid.validate()
