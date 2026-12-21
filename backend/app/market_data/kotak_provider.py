@@ -222,14 +222,40 @@ class KotakNeoMarketData:
                 raise ValueError("Kotak returned an unexpected scrip-master host")
         return [str(url) for url in urls]
 
+    MAX_SCRIP_MASTER_BYTES = 50 * 1024 * 1024
+
     @staticmethod
     def download_scrip_master(url: str, destination: str | Path) -> Path:
         parsed = urlparse(url)
         if parsed.scheme != "https" or parsed.hostname != "lapi.kotaksecurities.com":
             raise ValueError("Only official Kotak scrip-master URLs may be downloaded")
-        response = httpx.get(url, timeout=30.0, follow_redirects=True)
-        response.raise_for_status()
         path = Path(destination)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(response.content)
-        return path
+        temporary = path.with_name(path.name + ".part")
+        total = 0
+        try:
+            with httpx.stream("GET", url, timeout=30.0, follow_redirects=True) as response:
+                response.raise_for_status()
+                final_url = urlparse(str(response.url))
+                if final_url.scheme != "https" or final_url.hostname != "lapi.kotaksecurities.com":
+                    raise ValueError("Kotak scrip-master redirect left the official host")
+                length = response.headers.get("content-length")
+                if length is not None:
+                    try:
+                        if int(length) < 0 or int(length) > KotakNeoMarketData.MAX_SCRIP_MASTER_BYTES:
+                            raise ValueError("Kotak scrip-master download exceeds size limit")
+                    except ValueError as exc:
+                        if str(exc) == "Kotak scrip-master download exceeds size limit":
+                            raise
+                        raise ValueError("Kotak scrip-master content length is invalid") from exc
+                with temporary.open("wb") as output:
+                    for chunk in response.iter_bytes(chunk_size=64 * 1024):
+                        total += len(chunk)
+                        if total > KotakNeoMarketData.MAX_SCRIP_MASTER_BYTES:
+                            raise ValueError("Kotak scrip-master download exceeds size limit")
+                        output.write(chunk)
+            temporary.replace(path)
+            return path
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
