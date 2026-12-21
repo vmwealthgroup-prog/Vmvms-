@@ -189,10 +189,17 @@ def scan_cash_universe(
                 rvol=values["rvol"], spread_pct=values["spread_pct"],
                 average_turnover=values["average_turnover"], config=config,
             )
-        except (KeyError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError) as exc:
+            history = histories.get(symbol, ())
+            last_price = (
+                history[-1].close
+                if isinstance(history, Sequence) and history
+                and isinstance(history[-1], Candle)
+                else 0.0
+            )
             results.append(ScanCandidate(
                 symbol=symbol, category="CASH", direction=None, score=0,
-                eligible=False, last_price=histories[symbol][-1].close if histories[symbol] else 0,
+                eligible=False, last_price=last_price,
                 daily_move_pct=0, rvol=0, spread_pct=0, reasons=(),
                 rejections=(f"Input/data validation failed: {exc}",),
             ))
