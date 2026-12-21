@@ -133,6 +133,8 @@ def test_option_resolver_rejects_non_finite_or_non_positive_spot(spot_price):
     {"tick_size": "0.05"},
     {"lot_size": 65.0},
     {"lot_size": 0},
+    {"symbol": None},
+    {"symbol": 12345},
 ])
 def test_option_resolver_rejects_invalid_direct_instrument_objects(changes):
     valid = next(
