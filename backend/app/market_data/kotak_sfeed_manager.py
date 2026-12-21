@@ -160,7 +160,7 @@ class KotakSFeedManager:
                             cumulative_volume=tick.cumulative_volume,
                         )
                         completed = self._aggregator.push(tick)
-                    except ValueError:
+                    except (TypeError, ValueError, OverflowError):
                         # Ignore malformed, timestamp-less and out-of-session packets;
                         # one bad market-data message must not tear down the feed.
                         continue
