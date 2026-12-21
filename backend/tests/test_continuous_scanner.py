@@ -106,10 +106,11 @@ def test_duplicate_completed_candle_is_not_evaluated_twice():
     scanner = make_scanner()
     scanner.start()
     item = candle(0)
-    assert scanner.on_completed_candle(item) is None
+    first = scanner.on_completed_candle(item)
+    assert first["event"] == "WARMING_UP"
     assert scanner.on_completed_candle(item) is None
     assert len(scanner.history.get("RELIANCE")) == 1
-    assert scanner.status()["candles"] == 0
+    assert scanner.status()["candles"] == 1
 
 
 def test_conflicting_candle_does_not_escape_and_break_feed_callback():
