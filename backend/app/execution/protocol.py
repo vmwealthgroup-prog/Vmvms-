@@ -1,6 +1,10 @@
+from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
-from backend.app.execution.paper_broker import OrderSide
+
+class OrderSide(StrEnum):
+    BUY = "BUY"
+    SELL = "SELL"
 
 
 @runtime_checkable
