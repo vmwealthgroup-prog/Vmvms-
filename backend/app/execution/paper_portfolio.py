@@ -62,6 +62,9 @@ class PaperPortfolio:
             self.journal.append(fill)
         return self.book.apply_fill(fill)
 
+    def cancel_order(self, order_id: str) -> PaperOrder:
+        return self.broker.cancel_order(order_id)
+
     def get_position(self, symbol: str) -> Position:
         return self.book.get(symbol, ExecutionMode.PAPER)
 
