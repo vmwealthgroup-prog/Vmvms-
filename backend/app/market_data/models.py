@@ -1,3 +1,4 @@
+"""Validated immutable market-data candle models."""
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
@@ -17,12 +18,20 @@ class Candle:
 
 
 def validate_candle(candle: Candle) -> None:
-    if not candle.symbol.strip():
+    if not isinstance(candle, Candle):
+        raise ValueError("Each candle must be a Candle instance")
+    if not isinstance(candle.symbol, str) or not candle.symbol.strip():
         raise ValueError("Candle symbol is required")
+    if not isinstance(candle.timestamp, datetime):
+        raise ValueError("Candle timestamp must be a datetime")
     if candle.timestamp.tzinfo is None or candle.timestamp.utcoffset() is None:
         raise ValueError("Candle timestamp must be timezone-aware")
     values = (candle.open, candle.high, candle.low, candle.close, candle.volume)
-    if any(not isfinite(value) for value in values):
+    if any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        or not isfinite(value)
+        for value in values
+    ):
         raise ValueError("Candle values and volume must be finite numbers")
     if any(value < 0 for value in values):
         raise ValueError("Candle values and volume cannot be negative")
@@ -34,8 +43,10 @@ def validate_candle(candle: Candle) -> None:
         raise ValueError("Candle high is below open or close")
     if candle.low > candle.high:
         raise ValueError("Candle low cannot exceed high")
-    if candle.timeframe != "5m":
+    if not isinstance(candle.timeframe, str) or candle.timeframe != "5m":
         raise ValueError("VM-VMS signal candles must use the 5m timeframe")
+    if not isinstance(candle.complete, bool):
+        raise ValueError("Candle complete flag must be boolean")
     if not candle.complete:
         raise ValueError("Incomplete candles cannot be used for signal decisions")
 
