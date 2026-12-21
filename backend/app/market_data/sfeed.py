@@ -27,8 +27,14 @@ def _as_datetime(value: Any) -> datetime:
     elif isinstance(value, (int, float)) and not isinstance(value, bool):
         if value <= 0 or not isfinite(float(value)):
             raise ValueError("SFeed tick timestamp is missing or invalid")
-        seconds = float(value) / 1000 if value > 10_000_000_000 else float(value)
-        stamp = datetime.fromtimestamp(seconds, tz=timezone.utc)
+        try:
+            numeric = float(value)
+            if not isfinite(numeric) or numeric <= 0:
+                raise ValueError("SFeed tick timestamp is missing or invalid")
+            seconds = numeric / 1000 if numeric > 10_000_000_000 else numeric
+            stamp = datetime.fromtimestamp(seconds, tz=timezone.utc)
+        except (OverflowError, OSError) as exc:
+            raise ValueError("SFeed tick timestamp is outside the supported range") from exc
     elif isinstance(value, str):
         try:
             stamp = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
@@ -48,8 +54,11 @@ def normalize_sfeed_tick(message: Any) -> NormalizedTick:
         raise ValueError("Unsupported or unresolved SFeed instrument identity")
     raw_time = getattr(message, "last_update_time", None) or getattr(message, "last_trade_time", None)
     stamp = _as_datetime(raw_time)
-    price = float(getattr(message, "last_traded_price", 0) or 0)
-    volume = float(getattr(message, "volume_traded_today", 0) or 0)
+    try:
+        price = float(getattr(message, "last_traded_price", 0) or 0)
+        volume = float(getattr(message, "volume_traded_today", 0) or 0)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("SFeed price or cumulative volume is malformed") from exc
     if not isfinite(price) or price <= 0:
         raise ValueError("SFeed LTP must be finite and positive")
     if not isfinite(volume) or volume < 0:
