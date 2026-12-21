@@ -134,6 +134,7 @@ def test_scrip_master_download_streams_with_size_limit_and_atomic_replace(monkey
     class Response:
         url = "https://lapi.kotaksecurities.com/master.csv"
         headers = {"content-length": "6"}
+        status_code = 200
         def __enter__(self):
             return self
         def __exit__(self, *args):
