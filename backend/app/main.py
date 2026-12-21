@@ -5,7 +5,7 @@ import logging
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from backend.app.config import get_settings
 from backend.app.dashboard import DASHBOARD_HTML
