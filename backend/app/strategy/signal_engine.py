@@ -38,9 +38,6 @@ def evaluate_momentum_pullback(
     Required inputs are chronological, completed candles for one symbol. The
     caller must calculate time-of-day RVOL from historical same-time samples.
     """
-    validate_candle_batch(list(candles))
-    if len({c.symbol for c in candles}) != 1:
-        raise ValueError("Signal evaluation accepts one symbol at a time")
     if (isinstance(rvol, bool) or not isinstance(rvol, (int, float))
             or not isfinite(rvol) or rvol < 0):
         raise ValueError("rvol must be a finite non-negative number")
@@ -49,6 +46,9 @@ def evaluate_momentum_pullback(
         raise ValueError("minimum_rvol must be a finite positive number")
     if not candles:
         raise ValueError("Signal evaluation requires candles")
+    validate_candle_batch(list(candles))
+    if len({c.symbol for c in candles}) != 1:
+        raise ValueError("Signal evaluation accepts one symbol at a time")
     if len(candles) < 201:
         raise ValueError("At least 201 completed candles are required")
 
