@@ -115,9 +115,9 @@ def test_rejects_invalid_kotak_expiry_epoch(expiry):
         parse_instrument_rows(invalid)
 
 
-@pytest.mark.parametrize("spot_price", [float("nan"), float("inf"), 0, -1])
+@pytest.mark.parametrize("spot_price", [float("nan"), float("inf"), 0, -1, "27000", None, True])
 def test_option_resolver_rejects_non_finite_or_non_positive_spot(spot_price):
-    with pytest.raises(ValueError, match="finite and positive"):
+    with pytest.raises(ValueError, match="finite positive number"):
         resolve_index_option(
             parse_instrument_rows(rows()), underlying="NIFTY",
             spot_price=spot_price, right=OptionRight.CE,
