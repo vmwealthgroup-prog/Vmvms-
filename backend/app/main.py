@@ -97,7 +97,7 @@ class KotakMpinInput(BaseModel):
 
 
 class KotakFeedStartInput(BaseModel):
-    keys: list[str] = Field(min_length=1, max_length=50)
+    keys: list[str] = Field(min_length=1, max_length=3000)
 
 
 class KotakQuoteInput(BaseModel):
@@ -430,8 +430,8 @@ def scanner_universe():
         "fno_stock_count": len(fno_stocks),
         "fno_stocks": fno_stocks,
         "indices": indices,
-        "feed_subscription_limit": 50,
-        "feed_subscription_note": "The full F&O universe is listed; select up to 50 validated NSE cash instruments per feed session.",
+        "feed_subscription_limit": 3000,
+        "feed_subscription_note": "One Kotak SFeed connection supports up to 3000 input tokens; subscribe the full validated F&O cash universe together within that budget.",
         "scanner_enabled": False,
         "live_execution_enabled": False,
     }
