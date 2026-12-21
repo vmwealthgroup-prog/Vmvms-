@@ -92,11 +92,15 @@ def signal_only_risk_context():
 
 
 def on_kotak_completed_candle(candle: Candle):
-    market_candle_store.append(candle)
+    try:
+        market_candle_store.append(candle)
+    except (TypeError, ValueError):
+        return {"event": "MARKET_HISTORY_REJECTED", "execution_enabled": False}
     if continuous_scanner is not None:
         try:
             return continuous_scanner.on_completed_candle(candle)
         except Exception:
+            # Scanner faults are isolated from the upstream Kotak SFeed task.
             return {"event": "SCANNER_CALLBACK_ERROR", "execution_enabled": False}
     return None
 
@@ -973,14 +977,18 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
                 history = market_candle_store.get(item.instrument.symbol)
                 if history:
                     scanner_candle_store.extend(list(history))
-            candidate_scanner = ContinuousPaperScanner(
-                history=scanner_candle_store, quality=market_quality_store,
-                broker=paper_broker, config_provider=scanner_runtime_config,
-                risk_context_provider=signal_only_risk_context,
-            )
-            candidate_scanner.start_signal_only()
-            continuous_scanner = candidate_scanner
-            scanner_start_note = "Signal-only scanner started; quality refresh remains manual."
+            try:
+                candidate_scanner = ContinuousPaperScanner(
+                    history=scanner_candle_store, quality=market_quality_store,
+                    broker=paper_broker, config_provider=scanner_runtime_config,
+                    risk_context_provider=signal_only_risk_context,
+                )
+                candidate_scanner.start_signal_only()
+                continuous_scanner = candidate_scanner
+                scanner_start_note = "Signal-only scanner started; quality refresh remains manual."
+            except (TypeError, ValueError):
+                continuous_scanner = None
+                scanner_start_note = "Feed started; save valid paper risk settings to initialize the signal-only scanner."
         else:
             continuous_scanner = None
             scanner_start_note = "Feed started, but scanner requires the complete active F&O cash universe."
