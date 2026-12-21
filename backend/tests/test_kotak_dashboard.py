@@ -25,6 +25,12 @@ class FakeNeo:
             "per_change": "1.25",
             "depth": {"buy": [{"price": "801.50"}], "sell": [{"price": "801.70"}]},
         }]
+    def historical_data(self, **kwargs):
+        self.history_args = kwargs
+        return {"status": "success", "data": {"candles": [
+            ["2026-12-17T00:00:00+0530", 100, 105, 98, 103, 100000, None],
+            ["2026-12-18T00:00:00+0530", 103, 108, 101, 106, 120000, None],
+        ]}}
     def logout(self):
         self.logged_out = True
 
@@ -166,3 +172,43 @@ def test_kotak_quotes_endpoint_rejects_remote_request(monkeypatch):
     client = TestClient(app, client=("203.0.113.10", 12345))
     response = client.post("/api/kotak/quotes", json={"keys": ["NSE:1333"]})
     assert response.status_code == 403
+
+
+
+def test_kotak_daily_history_endpoint_returns_ohlcv_without_inventing_turnover(monkeypatch):
+    client = TestClient(app)
+    assert client.post("/api/kotak/login", json={
+        "consumer_key": "x", "mobile_number": "+919999999999",
+        "ucc": "UCC123", "totp": "123456",
+    }).status_code == 200
+    assert client.post("/api/kotak/validate", json={"mpin": "998877"}).status_code == 200
+    instrument = Instrument(
+        symbol="HDFCBANK-EQ", exchange="NSE", kind=InstrumentKind.EQUITY,
+        token="1333", active=True,
+    )
+    monkeypatch.setattr(main.kotak_catalog, "resolve_keys", lambda keys: [instrument])
+    response = client.post("/api/kotak/history/daily", json={
+        "key": "NSE:1333", "from_date": "2026-12-17", "to_date": "2026-12-18",
+    })
+    assert response.status_code == 200
+    data = response.json()
+    assert data["source"] == "kotak_daily_ohlcv"
+    assert data["symbol"] == "HDFCBANK-EQ"
+    assert data["count"] == 2
+    assert data["bars"][1]["volume"] == 120000
+    assert data["traded_value"] is None
+    assert data["average_turnover"] is None
+    assert data["scanner_connected"] is False
+    assert data["live_execution_enabled"] is False
+    assert app.state.neo_clients[0].history_args["interval"] == "D"
+    assert app.state.neo_clients[0].history_args["neosymbol"] == "nse_cm|1333"
+
+
+def test_kotak_daily_history_endpoint_requires_connection_and_local_client(monkeypatch):
+    payload = {"key": "NSE:1333", "from_date": "2026-12-17", "to_date": "2026-12-18"}
+    disconnected = TestClient(app).post("/api/kotak/history/daily", json=payload)
+    assert disconnected.status_code == 409
+    remote = TestClient(app, client=("203.0.113.10", 12345)).post(
+        "/api/kotak/history/daily", json=payload
+    )
+    assert remote.status_code == 403
