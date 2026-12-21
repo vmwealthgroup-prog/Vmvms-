@@ -16,6 +16,8 @@ from backend.app.market_data.kotak_provider import KotakNeoMarketData
 from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
 from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 from backend.app.market_data.volume_baseline import calculate_relative_volume
+from backend.app.market_data.nse_bhavcopy import average_actual_turnover
+from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -78,6 +80,14 @@ class KotakDailyHistoryInput(BaseModel):
     key: str = Field(min_length=1, max_length=256)
     from_date: date
     to_date: date
+
+
+class NSETurnoverInput(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    from_date: date
+    to_date: date
+    series: str = Field(default="EQ", min_length=1, max_length=8)
+    minimum_sessions: int = Field(default=10, ge=1, le=31)
 
 
 class CandleInput(BaseModel):
@@ -372,6 +382,51 @@ def fetch_kotak_daily_history(payload: KotakDailyHistoryInput, request: Request)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Kotak daily-history request failed. Check the session, date range and instrument.") from exc
+
+
+@app.post("/api/market-data/nse/turnover")
+def fetch_nse_actual_turnover(payload: NSETurnoverInput, request: Request):
+    """Fetch exchange-reported NSE daily turnover; local-only and read-only."""
+    require_local_request(request)
+    if payload.to_date < payload.from_date:
+        raise HTTPException(status_code=422, detail="to_date must be on or after from_date.")
+    downloader = NSEBhavcopyDownloader()
+    try:
+        rows = downloader.fetch_range(
+            payload.from_date, payload.to_date,
+            symbol=payload.symbol, series=payload.series,
+        )
+        average = average_actual_turnover(rows, minimum_sessions=payload.minimum_sessions)
+        return {
+            "source": "nse_cm_udiff_bhavcopy",
+            "symbol": payload.symbol.strip().upper(),
+            "series": payload.series.strip().upper(),
+            "count": len(rows),
+            "minimum_sessions": payload.minimum_sessions,
+            "average_turnover": average,
+            "average_available": average is not None,
+            "rows": [
+                {
+                    "trade_date": item.trade_date.isoformat(),
+                    "traded_quantity": item.traded_quantity,
+                    "traded_value": item.traded_value,
+                }
+                for item in rows
+            ],
+            "scanner_connected": False,
+            "live_execution_enabled": False,
+            "message": (
+                "Average uses NSE-reported traded value in rupees."
+                if average is not None else
+                "Insufficient NSE trading sessions for the requested average; no proxy value was substituted."
+            ),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="NSE bhavcopy retrieval failed or was rate-limited. Retry later.") from exc
+    finally:
+        downloader.close()
 
 
 @app.post("/api/kotak/feed/start")
