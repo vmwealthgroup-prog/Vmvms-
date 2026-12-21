@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from backend.app import main
 from backend.app.main import app, kotak_sessions, market_candle_store
 from backend.app.market_data.models import Candle
+from backend.app.market_data.instruments import Instrument, InstrumentKind
 
 class FakeNeo:
     def __init__(self, consumer_key):
@@ -16,6 +17,14 @@ class FakeNeo:
     def totp_validate(self, **kwargs):
         self.mpin = kwargs["mpin"]
         return {"data": {"token": "trade-token", "status": "success", "kType": "Trade"}}
+    def quotes(self, **kwargs):
+        return [{
+            "exchange_token": "1333", "exchange": "nse_cm",
+            "display_symbol": "UNTRUSTED", "lstup_time": "1797830100",
+            "ltp": "801.60", "last_volume": "1000", "avg_cost": "800.00",
+            "per_change": "1.25",
+            "depth": {"buy": [{"price": "801.50"}], "sell": [{"price": "801.70"}]},
+        }]
     def logout(self):
         self.logged_out = True
 
@@ -115,3 +124,45 @@ def test_market_history_endpoint_rejects_invalid_limit():
         "/api/market-data/candles", params={"symbol": "RELIANCE-EQ", "limit": 2001}
     )
     assert response.status_code == 422
+
+
+
+def test_kotak_quotes_endpoint_returns_read_only_normalized_quote(monkeypatch):
+    client = TestClient(app)
+    login = client.post("/api/kotak/login", json={
+        "consumer_key": "x", "mobile_number": "+919999999999",
+        "ucc": "UCC123", "totp": "123456",
+    })
+    assert login.status_code == 200
+    assert client.post("/api/kotak/validate", json={"mpin": "998877"}).status_code == 200
+    instrument = Instrument(
+        symbol="HDFCBANK-EQ", exchange="NSE", kind=InstrumentKind.EQUITY,
+        token="1333", active=True,
+    )
+    monkeypatch.setattr(main.kotak_catalog, "resolve_keys", lambda keys: [instrument])
+    response = client.post("/api/kotak/quotes", json={"keys": ["NSE:1333"]})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["source"] == "kotak_quote"
+    assert data["count"] == 1
+    quote = data["quotes"][0]
+    assert quote["symbol"] == "HDFCBANK-EQ"
+    assert quote["bid"] == 801.5
+    assert quote["ask"] == 801.7
+    assert quote["rvol"] is None
+    assert quote["average_turnover"] is None
+    assert data["quality_ready"] is False
+    assert data["scanner_connected"] is False
+    assert data["live_execution_enabled"] is False
+    assert "trade-token" not in str(data)
+
+
+def test_kotak_quotes_endpoint_requires_connected_session():
+    response = TestClient(app).post("/api/kotak/quotes", json={"keys": ["NSE:1333"]})
+    assert response.status_code == 409
+
+
+def test_kotak_quotes_endpoint_rejects_remote_request(monkeypatch):
+    client = TestClient(app, client=("203.0.113.10", 12345))
+    response = client.post("/api/kotak/quotes", json={"keys": ["NSE:1333"]})
+    assert response.status_code == 403
