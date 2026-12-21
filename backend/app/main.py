@@ -350,6 +350,49 @@ def refresh_kotak_instruments(request: Request):
     return {"loaded": count, "loaded_at": kotak_catalog.loaded_at, "storage": "memory_only"}
 
 
+@app.get("/api/scanner/universe")
+def scanner_universe():
+    """Describe validated F&O stock coverage and index spot-data readiness."""
+    fno_stocks = kotak_catalog.fno_stock_universe()
+    # Do not infer spot-index support from the presence of option contracts.
+    # A validated spot/index token and its 5-minute data path are required.
+    indices = [
+        {
+            "symbol": "NIFTY",
+            "name": "NIFTY 50",
+            "exchange": "NSE",
+            "spot_data_supported": False,
+            "reason": "A validated NSE spot-index instrument token is not yet available in the loaded catalogue.",
+        },
+        {
+            "symbol": "BANKNIFTY",
+            "name": "NIFTY BANK",
+            "exchange": "NSE",
+            "spot_data_supported": False,
+            "reason": "A validated NSE spot-index instrument token is not yet available in the loaded catalogue.",
+        },
+        {
+            "symbol": "SENSEX",
+            "name": "SENSEX",
+            "exchange": "BSE",
+            "spot_data_supported": False,
+            "reason": "BSE spot-index token and completed 5-minute history/feed support have not been validated.",
+        },
+    ]
+    return {
+        "source": "KOTAK_INSTRUMENT_MASTER",
+        "catalogue_loaded": kotak_catalog.count > 0,
+        "catalogue_loaded_at": kotak_catalog.loaded_at,
+        "fno_stock_count": len(fno_stocks),
+        "fno_stocks": fno_stocks,
+        "indices": indices,
+        "feed_subscription_limit": 50,
+        "feed_subscription_note": "The full F&O universe is listed; select up to 50 validated NSE cash instruments per feed session.",
+        "scanner_enabled": False,
+        "live_execution_enabled": False,
+    }
+
+
 @app.get("/api/kotak/instruments")
 def search_kotak_instruments(q: str = "", kind: str = "ALL", limit: int = 100):
     try:
