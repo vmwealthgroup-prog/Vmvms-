@@ -119,8 +119,11 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
         try:
             lot_raw = float(row.get("lot_size", "1"))
             precision_raw = float(row.get("precision", "2")) if row.get("precision") else 2.0
-            tick_raw = float(row.get("tick_size", "0.05"))
-            strike_raw = float(row["strike"]) if row.get("strike") else None
+            raw_values = {str(k).strip().lower(): (v or "").strip() for k, v in raw.items() if k}
+            # Kotak dticksize is an integer scaled by precision; prefer its own
+            # raw value even when a normalized tick_size alias is also present.
+            tick_raw = float(raw_values["dticksize"] if raw_values.get("dticksize") else row.get("tick_size", "0.05"))
+            strike_raw = float(raw_values["dstrikeprice;"] if raw_values.get("dstrikeprice;") else row["strike"]) if row.get("strike") else None
             if (not all(isfinite(value) for value in
                         (lot_raw, precision_raw, tick_raw))
                     or (strike_raw is not None and not isfinite(strike_raw))):
@@ -132,7 +135,7 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             lot_size = int(lot_raw)
             precision = int(precision_raw)
             scale = 10 ** precision
-            raw_keys = {str(k).strip().lower() for k in raw}
+            raw_keys = set(raw_values)
             tick_size = tick_raw / scale if "dticksize" in raw_keys else tick_raw
             strike = (strike_raw / scale if strike_raw is not None and "dstrikeprice;" in raw_keys
                       else strike_raw)
