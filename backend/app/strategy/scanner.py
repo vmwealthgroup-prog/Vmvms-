@@ -99,9 +99,9 @@ def _direction_and_structure(candles: Sequence[Candle], rvol: float,
     snapshot = calculate_snapshot(candles)
     latest, impulse, pullback = candles[-1], candles[-4], candles[-3]
     direction = None
-    if snapshot.close > snapshot.vwap and snapshot.ema9 > snapshot.ema20:
+    if snapshot.close > snapshot.vwap and snapshot.close > snapshot.ema200 and snapshot.ema9 > snapshot.ema20:
         direction = "LONG"
-    elif snapshot.close < snapshot.vwap and snapshot.ema9 < snapshot.ema20:
+    elif snapshot.close < snapshot.vwap and snapshot.close < snapshot.ema200 and snapshot.ema9 < snapshot.ema20:
         direction = "SHORT"
     if direction == "LONG":
         pullback_ok = pullback.low <= max(snapshot.ema9, snapshot.vwap) + 0.25 * snapshot.atr14
@@ -135,7 +135,7 @@ def scan_cash_candidate(
         raise ValueError("At least 201 completed 5m candles are required")
     direction, pullback, confirmation, price = _direction_and_structure(candles, rvol, config)
     reasons = (
-        "VWAP and EMA9/EMA20 direction aligned" if direction else "",
+        "VWAP and EMA9/EMA20/EMA200 direction aligned" if direction else "",
         "First pullback volume contracted" if pullback else "",
         "Latest completed candle confirms breakout/breakdown" if confirmation else "",
         "Relative volume meets threshold" if rvol >= config.min_rvol else "",
