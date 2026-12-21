@@ -73,6 +73,7 @@ def run_paper_replay(
 
     events: list[PaperPipelineEvent] = []
     submitted: set[str] = set()
+    reserved_pending_risk = 0.0
     replayed = signals = orders = 0
     for step in replay_completed_candles(candles):
         replayed += 1
@@ -98,7 +99,9 @@ def run_paper_replay(
             context=RiskContext(
                 start_of_day_equity=context.start_of_day_equity,
                 realized_pnl=context.realized_pnl,
-                unrealized_pnl=context.unrealized_pnl,
+                # Reserve worst-case stop risk for pending orders so multiple
+                # unfilled entries cannot each consume the same daily risk budget.
+                unrealized_pnl=context.unrealized_pnl - reserved_pending_risk,
                 consecutive_losses=context.consecutive_losses,
                 open_positions=context.open_positions + len(submitted),
                 kill_switch_active=context.kill_switch_active,
@@ -117,6 +120,7 @@ def run_paper_replay(
             events.append(PaperPipelineEvent(timestamp, signal.symbol, "BROKER_REJECTED", str(exc)))
             continue
         submitted.add(signal.symbol)
+        reserved_pending_risk += decision.quantity * (distance + estimated_cost_per_unit)
         orders += 1
         events.append(PaperPipelineEvent(
             timestamp, signal.symbol, "PAPER_ORDER_PENDING",
