@@ -5,6 +5,7 @@ import pytest
 from backend.app.market_data.nse_bhavcopy import (
     average_actual_turnover,
     parse_nse_cm_bhavcopy,
+    parse_nse_cm_bhavcopy_universe,
 )
 
 
@@ -50,3 +51,16 @@ def test_average_actual_turnover_fails_closed_when_history_is_short():
     assert average_actual_turnover(rows, minimum_sessions=3) is None
     with pytest.raises(ValueError, match="positive integer"):
         average_actual_turnover(rows, minimum_sessions=0)
+
+
+def test_universe_parser_groups_all_eq_symbols_from_one_archive():
+    grouped = parse_nse_cm_bhavcopy_universe(DATA, series="EQ")
+    assert set(grouped) == {"ABC", "XYZ"}
+    assert len(grouped["ABC"]) == 2
+    assert grouped["XYZ"][0].traded_value == 888888
+
+
+def test_universe_parser_rejects_duplicate_symbol_date_rows():
+    duplicate = HEADER + "2026-12-18,ABC,EQ,1000,123,STK\n" * 2
+    with pytest.raises(ValueError, match="Duplicate"):
+        parse_nse_cm_bhavcopy_universe(duplicate)

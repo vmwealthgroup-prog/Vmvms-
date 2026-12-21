@@ -10,11 +10,13 @@ from backend.app.market_data.nse_bhavcopy_downloader import (
     NSEBhavcopyDownloader,
     nse_bhavcopy_url,
     parse_bhavcopy_archive,
+    parse_bhavcopy_archive_universe,
 )
 
 CSV = (
     "TradDt,TckrSymb,SctySrs,TtlTradgVol,TtlTrfVal,FinInstrmTp\n"
     "2026-12-18,ABC,EQ,1000,125000,STK\n"
+    "2026-12-18,XYZ,EQ,2000,250000,STK\n"
 )
 
 
@@ -77,6 +79,7 @@ def test_downloader_surfaces_nse_rate_limit_without_retrying():
         downloader.fetch_day(date(2026, 12, 18), symbol="ABC")
     client.close()
 
+
 def test_archive_parser_rejects_non_csv_member():
     stream = BytesIO()
     with ZipFile(stream, "w") as zipped:
@@ -95,4 +98,21 @@ def test_downloader_stops_when_stream_exceeds_archive_limit(monkeypatch):
     downloader = NSEBhavcopyDownloader(client=client)
     with pytest.raises(ValueError, match="exceeds the size limit"):
         downloader.fetch_day(date(2026, 12, 18), symbol="ABC")
+    client.close()
+
+
+def test_universe_archive_parser_returns_every_symbol_in_one_pass():
+    grouped = parse_bhavcopy_archive_universe(archive())
+    assert set(grouped) == {"ABC", "XYZ"}
+
+
+def test_fetch_day_universe_downloads_one_archive_for_all_symbols():
+    calls = []
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: (calls.append(request.url.path) or httpx.Response(200, content=archive()))
+    ))
+    downloader = NSEBhavcopyDownloader(client=client)
+    grouped = downloader.fetch_day_universe(date(2026, 12, 18))
+    assert set(grouped) == {"ABC", "XYZ"}
+    assert len(calls) == 1
     client.close()
