@@ -110,3 +110,33 @@ def test_reconciliation_rejects_non_finite_average_fill_price(tmp_path):
 
     assert not report.healthy
     assert "average_price_mismatch" in {issue.code for issue in report.issues}
+
+
+def test_reconciliation_rejects_boolean_order_quantity(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    portfolio.submit("INFY", OrderSide.BUY, 5)
+    persisted_order = store.load_orders()[0]
+
+    report = reconcile_paper_state(
+        [replace(persisted_order, quantity=True)],
+        [],
+    )
+
+    assert not report.healthy
+    assert "invalid_order" in {issue.code for issue in report.issues}
+
+
+def test_reconciliation_rejects_unknown_order_status(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    portfolio.submit("INFY", OrderSide.BUY, 5)
+    persisted_order = store.load_orders()[0]
+
+    report = reconcile_paper_state(
+        [replace(persisted_order, status="UNKNOWN")],
+        [],
+    )
+
+    assert not report.healthy
+    assert "invalid_order" in {issue.code for issue in report.issues}
