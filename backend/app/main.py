@@ -69,6 +69,10 @@ class KotakFeedStartInput(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=50)
 
 
+class KotakQuoteInput(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=50)
+
+
 class CandleInput(BaseModel):
     symbol: str
     timestamp: str
@@ -229,6 +233,54 @@ def search_kotak_instruments(q: str = "", kind: str = "ALL", limit: int = 100):
                        "right": x.instrument.option_right.value if x.instrument.option_right else None,
                        "lot_size": x.instrument.lot_size, "tick_size": x.instrument.tick_size}
                       for x in items]}
+
+
+@app.post("/api/kotak/quotes")
+def fetch_kotak_quotes(payload: KotakQuoteInput, request: Request):
+    """Fetch read-only live quotes for explicitly selected catalogue instruments."""
+    require_local_request(request)
+    if not kotak_sessions.connected or kotak_sessions.client is None:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before fetching quotes.")
+    try:
+        instruments = kotak_catalog.resolve_keys(payload.keys)
+        requests = [
+            {
+                "instrument_token": item.token,
+                "exchange_segment": "nse_cm" if item.exchange == "NSE" else "nse_fo",
+            }
+            for item in instruments
+        ]
+        provider = KotakNeoMarketData(kotak_sessions.client)
+        quotes = provider.fetch_normalized_quotes(requests)
+        # Attach trusted catalogue identity by token+segment; never trust a
+        # broker response's display symbol for the instrument name.
+        by_key = {
+            (request_item["exchange_segment"], request_item["instrument_token"]): instrument
+            for request_item, instrument in zip(requests, instruments)
+        }
+        results = []
+        for quote in quotes:
+            instrument = by_key.get((quote["exchange_segment"], quote["instrument_token"]))
+            if instrument is None:
+                continue
+            results.append({**quote, "symbol": instrument.symbol,
+                            "catalogue_key": f"{instrument.exchange}:{instrument.token}"})
+        return {
+            "source": "kotak_quote",
+            "count": len(results),
+            "quotes": results,
+            "quality_ready": False,
+            "scanner_connected": False,
+            "message": "Quotes are read-only. RVOL and average turnover baselines are not yet available; scanner remains disabled.",
+            "live_execution_enabled": False,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        # Do not leak broker SDK responses, credentials or session metadata.
+        raise HTTPException(status_code=502, detail="Kotak quote request failed. Check the session and retry.") from exc
 
 
 @app.post("/api/kotak/feed/start")
