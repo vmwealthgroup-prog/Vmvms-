@@ -108,3 +108,19 @@ def test_cash_scanner_rejects_invalid_quality_values(value):
     with pytest.raises(ValueError):
         scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
                             rvol=value, spread_pct=.1, average_turnover=10_000_000)
+
+
+
+@pytest.mark.parametrize("history_value,quality_value", [
+    (None, {}),
+    ((), {"daily_move_pct": 4, "rvol": 3, "spread_pct": .1, "average_turnover": 10_000_000}),
+    (history(), None),
+    (history(), {"daily_move_pct": 4, "rvol": "3", "spread_pct": .1, "average_turnover": 10_000_000}),
+])
+def test_cash_universe_malformed_inputs_fail_closed(history_value, quality_value):
+    results = scan_cash_universe({"RELIANCE": history_value},
+                                 {"RELIANCE": quality_value} if quality_value is not None else {"RELIANCE": None})
+    assert len(results) == 1
+    assert results[0].eligible is False
+    assert results[0].score == 0
+    assert "Input/data validation failed" in results[0].rejections[0]
