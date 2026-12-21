@@ -103,6 +103,19 @@ export default function DashboardPage() {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [activeTable, setActiveTable] = useState<"positions" | "orders">("positions");
 
+  const [instrumentType, setInstrumentType] = useState<"STOCK" | "INDEX" | "INDEX_OPTIONS">("INDEX");
+  const [strategyName, setStrategyName] = useState("momentum_pullback");
+  const [executionMode, setExecutionMode] = useState<"PAPER" | "BROKER">("PAPER");
+  const [timeframe, setTimeframe] = useState("5m");
+  const [tradeQuantity, setTradeQuantity] = useState("1");
+  const [stopLossPct, setStopLossPct] = useState("1");
+  const [targetMultiple, setTargetMultiple] = useState("2");
+  const [trailingStop, setTrailingStop] = useState(true);
+  const [startTime, setStartTime] = useState("09:30");
+  const [endTime, setEndTime] = useState("15:00");
+  const [dailyLossLimit, setDailyLossLimit] = useState("1000");
+  const [maxOpenPositions, setMaxOpenPositions] = useState("2");
+
   const refresh = useCallback(async () => {
     try {
       const [health, state, book, orderBook, candleState] = await Promise.all([
@@ -280,6 +293,74 @@ export default function DashboardPage() {
           </div>
         </Section>
       </div>
+
+      <Section title="03 · Strategy & auto trade setup" subtitle="Configure an instrument-specific plan. Activation remains locked until the live scanner and orchestration pass readiness checks.">
+        <div className="space-y-4 p-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-[10px] text-slate-400">Instrument type
+              <select value={instrumentType} onChange={e => setInstrumentType(e.target.value as typeof instrumentType)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white outline-none focus:border-orange-400">
+                <option value="STOCK">Stock</option><option value="INDEX">Index</option><option value="INDEX_OPTIONS">Index Options</option>
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">Selected instrument
+              <select value={selectedKeys[0] ?? ""} onChange={e => setSelectedKeys(e.target.value ? [e.target.value] : [])} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white outline-none focus:border-orange-400">
+                <option value="">Choose from selected instruments</option>
+                {instruments.filter(item => selectedKeys.includes(item.key) && (instrumentType === "STOCK" ? item.kind === "EQ" : instrumentType === "INDEX" ? item.kind === "INDEX" : item.kind.includes("OPT"))).map(item => <option key={item.key} value={item.key}>{item.symbol}{item.expiry ? ` · ${item.expiry}` : ""}{item.strike ? ` · ${item.strike}${item.right ?? ""}` : ""}</option>)}
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">Strategy
+              <select value={strategyName} onChange={e => setStrategyName(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white outline-none focus:border-orange-400">
+                <option value="momentum_pullback">VM-VMS Momentum First Pullback</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-4">
+            <label className="text-[10px] text-slate-400">Confirmation timeframe
+              <select value={timeframe} onChange={e => setTimeframe(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"><option value="5m">5 minutes (completed candles)</option></select>
+            </label>
+            <label className="text-[10px] text-slate-400">Quantity / lots
+              <input type="number" min="1" step="1" value={tradeQuantity} onChange={e => setTradeQuantity(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+            <label className="text-[10px] text-slate-400">Stop-loss distance (%)
+              <input type="number" min="0.1" step="0.1" value={stopLossPct} onChange={e => setStopLossPct(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+            <label className="text-[10px] text-slate-400">Target (R multiple)
+              <input type="number" min="1" step="0.25" value={targetMultiple} onChange={e => setTargetMultiple(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-4">
+            <label className="text-[10px] text-slate-400">Trading starts
+              <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+            <label className="text-[10px] text-slate-400">Stop taking entries
+              <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+            <label className="text-[10px] text-slate-400">Max daily loss (₹)
+              <input type="number" min="1" step="100" value={dailyLossLimit} onChange={e => setDailyLossLimit(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+            <label className="text-[10px] text-slate-400">Maximum open positions
+              <input type="number" min="1" max="20" step="1" value={maxOpenPositions} onChange={e => setMaxOpenPositions(e.target.value)} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#203632] bg-[#081310] p-3">
+            <label className="flex items-center gap-2 text-[10px] text-slate-300"><input type="checkbox" checked={trailingStop} onChange={e => setTrailingStop(e.target.checked)} className="accent-orange-500"/> Enable ATR-based trailing stop</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] text-slate-500">Execution destination</span>
+              <button type="button" onClick={() => setExecutionMode("PAPER")} className={`rounded-lg border px-3 py-2 text-[10px] ${executionMode === "PAPER" ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-[#29413e] text-slate-400"}`}>Paper Auto Trade</button>
+              <button type="button" onClick={() => setExecutionMode("BROKER")} className={`rounded-lg border px-3 py-2 text-[10px] ${executionMode === "BROKER" ? "border-orange-500/40 bg-orange-500/10 text-orange-200" : "border-[#29413e] text-slate-400"}`}>Broker Auto Trade</button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2 text-[10px] leading-5 text-amber-100"><ShieldCheck size={14} className="mt-0.5 shrink-0"/>{executionMode === "BROKER" ? "Broker Auto Trade is selected, but live order placement is hard-locked. The current Kotak connector is read-only." : "Paper Auto Trade is selected. The configuration can be reviewed, but the continuous scanner is not connected yet."}</div>
+            <button type="button" disabled className="shrink-0 rounded-lg bg-slate-700 px-4 py-2.5 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed">{executionMode === "BROKER" ? "Broker activation locked" : "Enable Auto Trade — awaiting scanner"}</button>
+          </div>
+          <p className="text-[9px] leading-4 text-slate-600">These controls currently define the intended setup only; they are not yet persisted or sent to an execution engine. No orders are placed from this panel. Scanner readiness, average-turnover validation, durable strategy configuration and broker execution must be implemented and tested before activation.</p>
+        </div>
+      </Section>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(330px,.85fr)]">
         <Section title="03 · Candle quality & scanner readiness" subtitle="The system must have validated completed 5-minute candles and quality baselines before signal generation">
