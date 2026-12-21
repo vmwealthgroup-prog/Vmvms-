@@ -56,6 +56,7 @@ def test_catalog_resolves_unique_keys_and_rejects_ambiguous_symbols():
 def test_catalog_exposes_distinct_active_fno_stock_underlyings():
     csv_text = "\n".join([
         "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize",
+        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1",
         "70001,,OPTSTK,nse_fo,RELIANCE,RELIANCE27JAN2500CE,CE,1790000000,250000,5,250",
         "70002,,OPTSTK,nse_fo,RELIANCE,RELIANCE27JAN2500PE,PE,1790000000,250000,5,250",
         "70003,,OPTSTK,nse_fo,TCS,TCS27JAN3500CE,CE,1790000000,350000,5,175",
@@ -66,9 +67,9 @@ def test_catalog_exposes_distinct_active_fno_stock_underlyings():
 
     assert catalog.search(kind="STOCK_OPTION")
     assert catalog.fno_stock_universe() == [
-        {"symbol": "INFY", "active_option_contracts": 1},
-        {"symbol": "RELIANCE", "active_option_contracts": 2},
-        {"symbol": "TCS", "active_option_contracts": 1},
+        {"symbol": "INFY", "active_option_contracts": 1, "cash_instrument_key": None},
+        {"symbol": "RELIANCE", "active_option_contracts": 2, "cash_instrument_key": "NSE:11536"},
+        {"symbol": "TCS", "active_option_contracts": 1, "cash_instrument_key": None},
     ]
 
 
@@ -83,5 +84,5 @@ def test_catalog_does_not_include_inactive_or_non_stock_option_rows():
     catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
 
     assert catalog.fno_stock_universe() == [
-        {"symbol": "RELIANCE", "active_option_contracts": 1}
+        {"symbol": "RELIANCE", "active_option_contracts": 1, "cash_instrument_key": None}
     ]
