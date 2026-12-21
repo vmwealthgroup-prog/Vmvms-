@@ -54,6 +54,23 @@ class PaperPortfolio:
     ) -> PaperOrder:
         return self.broker.submit(symbol, side, quantity, limit_price)
 
+    def submit_exit(
+        self, symbol: str, side: OrderSide, quantity: int,
+        limit_price: float | None = None,
+    ) -> PaperOrder:
+        """Submit an exit only when its side and size reduce the current position."""
+        position = self.get_position(symbol)
+        if position.signed_quantity == 0:
+            raise ValueError("Cannot exit a flat paper position")
+        expected_side = OrderSide.SELL if position.signed_quantity > 0 else OrderSide.BUY
+        if side is not expected_side:
+            raise ValueError("Paper exit side must reduce the current position")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            raise ValueError("Exit quantity must be a positive integer")
+        if quantity > position.quantity:
+            raise ValueError("Exit quantity cannot exceed the open position")
+        return self.broker.submit_exit(symbol, side, quantity, limit_price)
+
     def fill_order(
         self, order_id: str, fill_price: float, quantity: int | None = None,
     ) -> Position:
