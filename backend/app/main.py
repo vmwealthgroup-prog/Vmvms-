@@ -109,6 +109,19 @@ class MarketQualityRefreshInput(BaseModel):
     turnover_to_date: date
     minimum_turnover_sessions: int = Field(default=10, ge=10, le=31)
 
+class MarketQualityRefreshBatchInput(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=50)
+    turnover_from_date: date
+    turnover_to_date: date
+    minimum_turnover_sessions: int = Field(default=10, ge=10, le=31)
+
+    @model_validator(mode="after")
+    def unique_keys(self):
+        if len(set(self.keys)) != len(self.keys):
+            raise ValueError("Duplicate instrument keys are not allowed.")
+        return self
+
+
 class KotakFiveMinuteHistoryInput(BaseModel):
     key: str = Field(min_length=1, max_length=256)
     from_date: date
@@ -692,6 +705,60 @@ def refresh_market_quality(payload: MarketQualityRefreshInput, request: Request)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Market-quality refresh failed. Verify Kotak quote, NSE turnover access and history.") from exc
+
+
+@app.post("/api/market-data/quality/refresh/batch")
+def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, request: Request):
+    """Refresh up to 50 NSE cash instruments sequentially using the single-stock quality gates."""
+    require_local_request(request)
+    if not kotak_sessions.connected or kotak_sessions.client is None:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing market quality.")
+    if payload.turnover_to_date < payload.turnover_from_date:
+        raise HTTPException(status_code=422, detail="Turnover date range is invalid.")
+    if (payload.turnover_to_date - payload.turnover_from_date).days > 180:
+        raise HTTPException(status_code=422, detail="Turnover baseline range cannot exceed 180 days.")
+
+    results = []
+    for key in payload.keys:
+        symbol = key
+        try:
+            resolved = kotak_catalog.resolve_keys([key])
+            if len(resolved) == 1:
+                symbol = resolved[0].symbol
+            result = refresh_market_quality(
+                MarketQualityRefreshInput(
+                    key=key,
+                    turnover_from_date=payload.turnover_from_date,
+                    turnover_to_date=payload.turnover_to_date,
+                    minimum_turnover_sessions=payload.minimum_turnover_sessions,
+                ),
+                request,
+            )
+            results.append({
+                "key": key, "symbol": result["symbol"], "status": "ready",
+                "rvol": result["rvol"], "spread_pct": result["spread_pct"],
+                "average_turnover": result["average_turnover"],
+                "observed_at": result["observed_at"],
+            })
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else "Quality inputs unavailable."
+            results.append({
+                "key": key, "symbol": symbol, "status": "not_ready",
+                "http_status": exc.status_code, "reason": detail,
+            })
+        except Exception:
+            results.append({
+                "key": key, "symbol": symbol, "status": "failed",
+                "reason": "Market-quality refresh failed. Verify the instrument and data sources.",
+            })
+
+    ready = sum(1 for item in results if item["status"] == "ready")
+    return {
+        "requested": len(payload.keys), "ready": ready,
+        "not_ready": len(results) - ready, "results": results,
+        "sequential": True, "scanner_connected": False,
+        "live_execution_enabled": False,
+    }
 
 
 @app.post("/api/market-data/nse/turnover")
