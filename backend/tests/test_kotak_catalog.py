@@ -86,3 +86,24 @@ def test_catalog_does_not_include_inactive_or_non_stock_option_rows():
     assert catalog.fno_stock_universe() == [
         {"symbol": "RELIANCE", "active_option_contracts": 1, "cash_instrument_key": None}
     ]
+
+
+
+def test_fno_cash_instruments_excludes_non_fno_and_unmapped_equities():
+    csv_text = "\n".join([
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize",
+        "11536,EQ,,nse_cm,RELIANCE,RELIANCE-EQ,,,0,1,1",
+        "11537,EQ,,nse_cm,TCS,TCS-EQ,,,0,1,1",
+        "11538,EQ,,nse_cm,INFY,INFY-EQ,,,0,1,1",
+        "70001,,OPTSTK,nse_fo,RELIANCE,RELIANCE27JAN2500CE,CE,1790000000,250000,5,250",
+        "70002,,OPTSTK,nse_fo,TCS,TCS27JAN3500CE,CE,1790000000,350000,5,175",
+        "70003,,OPTIDX,nse_fo,NIFTY,NIFTY27JAN25000CE,CE,1790000000,2500000,5,65",
+    ])
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
+    catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+
+    selected = catalog.fno_cash_instruments()
+    assert [(item.instrument.symbol, item.key) for item in selected] == [
+        ("RELIANCE-EQ", "NSE:11536"),
+        ("TCS-EQ", "NSE:11537"),
+    ]
