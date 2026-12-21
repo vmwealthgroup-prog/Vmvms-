@@ -210,6 +210,7 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
                 or current[1] != order.side.value
                 or current[2] != order.quantity
                 or current[3] != previous_filled
+                or current[4] != expected_prior_status.value
                 or fill.order_id != order.order_id
                 or fill.symbol != order.symbol
                 or fill.side is not order.side
@@ -235,11 +236,12 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
                 """
                 UPDATE paper_orders
                 SET status = ?, filled_quantity = ?, average_fill_price = ?
-                WHERE order_id = ? AND filled_quantity = ?
+                WHERE order_id = ? AND filled_quantity = ? AND status = ?
                 """,
                 (
                     order.status.value, order.filled_quantity,
                     order.average_fill_price, order.order_id, previous_filled,
+                    expected_prior_status.value,
                 ),
             )
             if updated.rowcount != 1:
