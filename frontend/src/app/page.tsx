@@ -2,171 +2,320 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bell, BookOpen, Bot, CandlestickChart,
-  ChevronDown, CircleDollarSign, Clock3, Command, Database, Gauge, History,
-  LayoutDashboard, ListChecks, LockKeyhole, Menu, PauseCircle, PlayCircle,
-  Radio, RefreshCw, Search, Settings2, Shield, ShieldCheck, Signal, Wallet,
-  Wifi, WifiOff, X
+  Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, BarChart3, Check,
+  ChevronDown, CircleHelp, Clock3, Database, KeyRound, LockKeyhole, Radio,
+  RefreshCw, Search, ShieldCheck, Signal, Unplug, Wifi, WifiOff, X,
 } from "lucide-react";
 
-type Status = {
-  mode?: string; live_trading_enabled?: boolean; live_order_adapter_enabled?: boolean;
-  kill_switch_enabled?: boolean; paper_entries_paused?: boolean; manual_order_api_enabled?: boolean;
-  kotak_connected?: boolean;
+type FeedStatus = {
+  state?: string; connected?: boolean; stale?: boolean;
+  subscribed_instruments?: number; last_message_at?: string | null;
+  last_candle_at?: string | null; last_error_type?: string | null;
+};
+type ApiStatus = {
+  mode?: string; paper_trading_enabled?: boolean; live_trading_enabled?: boolean;
+  live_order_adapter_enabled?: boolean; kill_switch_enabled?: boolean;
+  paper_entries_paused?: boolean; kotak_connected?: boolean;
   paper_storage?: { durable?: boolean; orders?: number; fills?: number };
-  market_feed?: { state?: string; subscribed_instruments?: number; stale?: boolean };
+  market_feed?: FeedStatus;
   market_history?: { symbols?: number; warm_symbols?: number; minimum_warmup_candles?: number; scanner_connected?: boolean };
 };
-type Position = { symbol: string; side: string; quantity: number; average_price: number; mark_price?: number | null; unrealized_pnl?: number };
-type Portfolio = { positions?: Position[]; realized_pnl?: number; unrealized_pnl?: number; total_pnl?: number };
-type Order = { symbol?: string; side?: string; quantity?: number; status?: string; average_price?: number; created_at?: string };
-type Tab = "Trade History" | "Open Orders" | "PnL Tracker" | "Audit Log";
+type Instrument = {
+  key: string; symbol: string; exchange: string; kind: string;
+  underlying?: string | null; expiry?: string | null; strike?: number | null;
+  right?: string | null; lot_size?: number; tick_size?: number;
+};
+type Quote = {
+  symbol: string; last_price?: number; ltp?: number; close?: number;
+  change?: number; change_percent?: number; volume?: number;
+};
+type CandleSymbol = { symbol: string; candles: number; warm: boolean; latest_candle_at?: string | null };
+type Portfolio = {
+  positions?: { symbol: string; side: string; quantity: number; average_price: number; mark_price?: number | null; unrealized_pnl?: number }[];
+  realized_pnl?: number; unrealized_pnl?: number; total_pnl?: number;
+};
+type PaperOrder = {
+  order_id?: string; symbol?: string; side?: string; quantity?: number;
+  limit_price?: number | null; status?: string; filled_quantity?: number;
+  average_fill_price?: number | null;
+};
+type Toast = { kind: "success" | "error" | "info"; message: string };
 
-const navGroups = [
-  { title: "Workspace", items: [{ label: "VM-VMS Agent", icon: Bot }, { label: "Trade", icon: CandlestickChart }, { label: "Markets", icon: BarChart3 }, { label: "Analytics", icon: Activity }] },
-  { title: "Automation", items: [{ label: "Strategy", icon: Signal }, { label: "Risk Guard", icon: ShieldCheck }, { label: "Backtest", icon: Gauge }] },
-  { title: "Account", items: [{ label: "Portfolio", icon: Wallet }, { label: "History", icon: History }, { label: "Settings", icon: Settings2 }] },
-];
-
-function StatusDot({ good, children }: { good: boolean; children: React.ReactNode }) {
-  return <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] text-slate-400"><i className={`h-1.5 w-1.5 rounded-full ${good ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-amber-400"}`} />{children}</span>;
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, { ...init, cache: "no-store", headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`;
+    throw new Error(detail);
+  }
+  return data as T;
 }
-function PanelTitle({ title, sub }: { title: string; sub?: string }) {
-  return <div className="border-b border-[#1b3030] px-4 py-3"><div className="text-[13px] font-semibold text-slate-100">{title}</div>{sub && <div className="mt-1 text-[10px] text-slate-500">{sub}</div>}</div>;
+function money(value?: number | null) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 })
+    : "—";
 }
-function Stat({ label, value, tone = "text-slate-100" }: { label: string; value: string; tone?: string }) {
-  return <div className="rounded-lg border border-[#1b3030] bg-[#0c1918] p-3"><div className="text-[10px] text-slate-500">{label}</div><div className={`mt-1 text-lg font-semibold tabular-nums ${tone}`}>{value}</div></div>;
+function time(value?: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString("en-IN");
+}
+function StatusPill({ good, children }: { good: boolean; children: React.ReactNode }) {
+  return <span className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10px] font-medium ${good ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300" : "border-amber-500/25 bg-amber-500/10 text-amber-300"}`}><i className={`h-1.5 w-1.5 rounded-full ${good ? "bg-emerald-400" : "bg-amber-400"}`} />{children}</span>;
+}
+function Section({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return <section className="overflow-hidden rounded-xl border border-[#203632] bg-[#0b1716]">
+    <div className="flex items-center justify-between gap-3 border-b border-[#203632] px-4 py-3">
+      <div><h2 className="text-[13px] font-semibold text-slate-100">{title}</h2>{subtitle && <p className="mt-1 text-[10px] text-slate-500">{subtitle}</p>}</div>
+      {action}
+    </div>
+    {children}
+  </section>;
+}
+function Metric({ label, value, note, accent = "text-slate-100" }: { label: string; value: string; note?: string; accent?: string }) {
+  return <div className="rounded-xl border border-[#203632] bg-[#0b1716] px-4 py-3">
+    <div className="text-[10px] uppercase tracking-[.12em] text-slate-500">{label}</div>
+    <div className={`mt-2 text-xl font-semibold tabular-nums ${accent}`}>{value}</div>
+    {note && <div className="mt-1 text-[10px] text-slate-500">{note}</div>}
+  </div>;
 }
 
 export default function DashboardPage() {
-  const [status, setStatus] = useState<Status | null>(null);
+  const [status, setStatus] = useState<ApiStatus | null>(null);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<PaperOrder[]>([]);
+  const [history, setHistory] = useState<CandleSymbol[]>([]);
   const [apiOnline, setApiOnline] = useState(false);
-  const [updated, setUpdated] = useState("");
-  const [error, setError] = useState("");
-  const [activeNav, setActiveNav] = useState("VM-VMS Agent");
-  const [activeTab, setActiveTab] = useState<Tab>("Trade History");
-  const [centerTab, setCenterTab] = useState("Auto Trade Pipeline");
-  const [rightTab, setRightTab] = useState("Executor");
-  const [mobileNav, setMobileNav] = useState(false);
+  const [lastRefresh, setLastRefresh] = useState<string | null>(null);
+  const [busy, setBusy] = useState("");
+  const [toast, setToast] = useState<Toast | null>(null);
+
+  const [consumerKey, setConsumerKey] = useState("");
+  const [mobile, setMobile] = useState("");
+  const [ucc, setUcc] = useState("");
+  const [totp, setTotp] = useState("");
+  const [mpin, setMpin] = useState("");
+  const [loginPending, setLoginPending] = useState(false);
+
+  const [instrumentQuery, setInstrumentQuery] = useState("NIFTY");
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [activeTable, setActiveTable] = useState<"positions" | "orders">("positions");
 
   const refresh = useCallback(async () => {
     try {
-      const [h, s, p, o] = await Promise.all([
-        fetch("/api/health", { cache: "no-store" }),
-        fetch("/api/status", { cache: "no-store" }),
-        fetch("/api/paper/portfolio", { cache: "no-store" }),
-        fetch("/api/paper/orders", { cache: "no-store" }),
+      const [health, state, book, orderBook, candleState] = await Promise.all([
+        api<{ status: string }>("/api/health"),
+        api<ApiStatus>("/api/status"),
+        api<Portfolio>("/api/paper/portfolio"),
+        api<PaperOrder[]>("/api/paper/orders"),
+        api<{ symbols?: CandleSymbol[] }>("/api/market-data/history/status"),
       ]);
-      if (!h.ok || !s.ok || !p.ok) throw new Error("API request failed");
-      const [hd, sd, pd] = await Promise.all([h.json(), s.json(), p.json()]);
-      setApiOnline(hd.status === "ok"); setStatus(sd); setPortfolio(pd);
-      if (o.ok) { const od = await o.json(); setOrders(Array.isArray(od) ? od : (od.orders ?? od.items ?? [])); }
-      setUpdated(new Date().toLocaleTimeString());
-      setError("");
-    } catch (e) { setApiOnline(false); setError(e instanceof Error ? e.message : "Backend unavailable"); }
+      setApiOnline(health.status === "ok");
+      setStatus(state);
+      setPortfolio(book);
+      setOrders(Array.isArray(orderBook) ? orderBook : []);
+      setHistory(candleState.symbols ?? []);
+      setLastRefresh(new Date().toISOString());
+    } catch {
+      setApiOnline(false);
+    }
   }, []);
 
-  useEffect(() => { void refresh(); const timer = window.setInterval(() => void refresh(), 10000); return () => window.clearInterval(timer); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
 
-  const positions = portfolio?.positions ?? [];
-  const feedLive = status?.market_feed?.state === "running" && !status.market_feed.stale;
-  const pipeline = useMemo(() => [
-    { name: "kotak-market-feed", detail: "Read-only SFeed · market ticks and completed candles", icon: Radio, state: status?.market_feed?.state ?? "Offline", active: feedLive },
-    { name: "candle-history", detail: "Validated 5-minute candles · 201-bar warm-up", icon: Database, state: `${status?.market_history?.warm_symbols ?? 0} warm`, active: (status?.market_history?.warm_symbols ?? 0) > 0 },
-    { name: "indicator-engine", detail: "VWAP · EMA 9/20 · ATR · time-slot RVOL", icon: Activity, state: "Ready for data", active: false },
-    { name: "signal-scorer", detail: "Momentum · first pullback · completed candle confirmation", icon: Signal, state: "Not connected", active: false },
-    { name: "risk-guard", detail: "Position sizing · daily loss · exposure limits", icon: ShieldCheck, state: "Fail-closed", active: true },
-    { name: "paper-executor", detail: "SQLite journal · simulated fills only", icon: Wallet, state: status?.paper_storage?.durable ? "Durable" : "Unavailable", active: Boolean(status?.paper_storage?.durable) },
-  ], [status, feedLive]);
+  const notify = (kind: Toast["kind"], message: string) => setToast({ kind, message });
+  const run = async (key: string, action: () => Promise<void>) => {
+    setBusy(key);
+    setToast(null);
+    try { await action(); }
+    catch (error) { notify("error", error instanceof Error ? error.message : "Request failed"); }
+    finally { setBusy(""); }
+  };
 
-  return <main className="h-screen min-h-[620px] overflow-hidden bg-[#07100f] text-slate-200">
-    <header className="flex h-[58px] items-center justify-between border-b border-[#203431] bg-[#0a1514] px-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <button onClick={() => setMobileNav(!mobileNav)} className="text-slate-400 lg:hidden" aria-label="Toggle menu"><Menu size={18}/></button>
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-orange-500/70 text-orange-400"><Activity size={18}/></div>
-        <div className="text-[15px] font-bold tracking-wide text-white">VM-VMS <span className="text-[10px] font-normal text-slate-500">1.0</span></div>
-        <span className="hidden text-[11px] text-slate-600 sm:inline">×</span><span className="hidden text-[11px] text-slate-400 sm:inline">NSE Cash + Index Options</span>
-        <div className="ml-3 hidden items-center gap-5 border-l border-[#203431] pl-5 xl:flex">
-          <div><div className="text-[9px] text-slate-500">NIFTY 50</div><div className="text-[12px] font-semibold text-slate-300">—</div></div>
-          <div><div className="text-[9px] text-slate-500">BANK NIFTY</div><div className="text-[12px] font-semibold text-slate-300">—</div></div>
-          <div><div className="text-[9px] text-slate-500">MARKET FEED</div><div className="text-[12px] font-semibold text-slate-300">{feedLive ? "CONNECTED" : "OFFLINE"}</div></div>
+  const feed = status?.market_feed;
+  const feedHealthy = Boolean(feed?.connected && !feed?.stale);
+  const kotakConnected = Boolean(status?.kotak_connected);
+  const warmSymbols = history.filter(item => item.warm).length;
+  const scannerReady = Boolean(status?.market_history?.scanner_connected);
+  const selectedCount = selectedKeys.length;
+  const pnl = portfolio?.total_pnl ?? 0;
+
+  const searchInstruments = () => run("search", async () => {
+    const result = await api<{ items?: Instrument[]; loaded?: number }>(`/api/kotak/instruments?q=${encodeURIComponent(instrumentQuery)}&kind=ALL&limit=100`);
+    setInstruments(result.items ?? []);
+    notify("success", `Loaded ${result.items?.length ?? 0} matching instruments from ${result.loaded ?? 0} catalogue entries.`);
+  });
+
+  const toggleInstrument = (key: string) => {
+    setSelectedKeys(current => current.includes(key) ? current.filter(item => item !== key) : current.length < 50 ? [...current, key] : current);
+  };
+
+  const loadQuotes = () => run("quotes", async () => {
+    if (!selectedKeys.length) throw new Error("Select at least one instrument first.");
+    const result = await api<{ quotes?: Quote[] }>("/api/kotak/quotes", { method: "POST", body: JSON.stringify({ keys: selectedKeys }) });
+    setQuotes(result.quotes ?? []);
+    notify("success", `Received ${result.quotes?.length ?? 0} read-only quote snapshots.`);
+  });
+
+  const startFeed = () => run("feed-start", async () => {
+    if (!selectedKeys.length) throw new Error("Select instruments before starting the feed.");
+    await api("/api/kotak/feed/start", { method: "POST", body: JSON.stringify({ keys: selectedKeys }) });
+    await refresh();
+    notify("success", "Kotak read-only market feed start requested.");
+  });
+
+  const connectKotak = () => run("login", async () => {
+    await api("/api/kotak/login", { method: "POST", body: JSON.stringify({ consumer_key: consumerKey, mobile_number: mobile, ucc, totp }) });
+    setTotp("");
+    setLoginPending(true);
+    notify("success", "TOTP accepted. Enter your MPIN to finish the Kotak session.");
+    await refresh();
+  });
+
+  const validateMpin = () => run("mpin", async () => {
+    await api("/api/kotak/validate", { method: "POST", body: JSON.stringify({ mpin }) });
+    setMpin("");
+    setLoginPending(false);
+    setConsumerKey("");
+    setMobile("");
+    setUcc("");
+    await refresh();
+    notify("success", "Kotak market-data session connected.");
+  });
+
+  const refreshMaster = () => run("master", async () => {
+    const result = await api<{ loaded?: number }>("/api/kotak/instruments/refresh", { method: "POST" });
+    await refresh();
+    notify("success", `Instrument master refreshed: ${result.loaded ?? 0} instruments loaded.`);
+  });
+
+  const stopFeed = () => run("feed-stop", async () => {
+    await api("/api/kotak/feed/stop", { method: "POST" });
+    await refresh();
+    notify("success", "Market feed stopped.");
+  });
+
+  const disconnect = () => run("disconnect", async () => {
+    await api("/api/kotak/disconnect", { method: "POST" });
+    setLoginPending(false);
+    setMpin("");
+    setQuotes([]);
+    await refresh();
+    notify("success", "Kotak session disconnected.");
+  });
+
+  const latestHistory = useMemo(() => [...history].sort((a, b) => (b.latest_candle_at ?? "").localeCompare(a.latest_candle_at ?? "")), [history]);
+
+  return <main className="min-h-screen bg-[#07110f] text-slate-200">
+    <header className="sticky top-0 z-20 border-b border-[#203632] bg-[#091513]/95 backdrop-blur">
+      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-7">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-orange-500/40 bg-orange-500/10 text-orange-300"><Activity size={19}/></div>
+          <div><div className="text-[15px] font-bold tracking-wide text-white">VM-VMS <span className="text-[10px] font-medium text-slate-500">1.0</span></div><div className="text-[10px] text-slate-500">Volatility Momentum Scanner · NSE / NFO</div></div>
         </div>
-      </div>
-      <div className="flex items-center gap-3">
-        <span className="rounded-md bg-orange-500 px-3 py-1 text-[10px] font-bold tracking-wide text-[#1a1007]">PAPER MODE</span>
-        <div className="hidden items-center gap-4 md:flex"><StatusDot good={apiOnline}>API {apiOnline ? "ONLINE" : "OFFLINE"}</StatusDot><StatusDot good={feedLive}>KOTAK {feedLive ? "SFEED LIVE" : "FEED IDLE"}</StatusDot><StatusDot good={Boolean(status?.kill_switch_enabled)}>KILL SWITCH {status?.kill_switch_enabled ? "ON" : "OFF"}</StatusDot></div>
-        <button onClick={() => void refresh()} className="rounded-md border border-[#29413c] p-2 text-slate-400 hover:text-white" title="Refresh status"><RefreshCw size={14}/></button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-md border border-orange-500/30 bg-orange-500/10 px-3 py-1.5 text-[10px] font-bold tracking-wider text-orange-300">PAPER MODE</span>
+          <StatusPill good={apiOnline}>{apiOnline ? "API ONLINE" : "API OFFLINE"}</StatusPill>
+          <StatusPill good={kotakConnected}>{kotakConnected ? "KOTAK SESSION" : "KOTAK DISCONNECTED"}</StatusPill>
+          <StatusPill good={feedHealthy}>{feedHealthy ? "FEED STREAMING" : "FEED NOT READY"}</StatusPill>
+          <button onClick={() => void refresh()} className="rounded-lg border border-[#29443e] p-2 text-slate-400 hover:text-white" title="Refresh status"><RefreshCw size={15}/></button>
+        </div>
       </div>
     </header>
 
-    <div className="flex h-[calc(100vh-80px)] min-h-0">
-      <aside className={`${mobileNav ? "fixed inset-y-[58px] left-0 z-30 flex w-56 shadow-2xl" : "hidden"} w-[164px] shrink-0 flex-col border-r border-[#203431] bg-[#0a1514] px-2 py-5 lg:flex`}>
-        {navGroups.map(group => <div key={group.title} className="mb-5">
-          <div className="mb-2 px-2 text-[9px] font-bold uppercase tracking-[.18em] text-slate-600">{group.title}</div>
-          {group.items.map(({ label, icon: Icon }) => <button key={label} onClick={() => { setActiveNav(label); setMobileNav(false); }} className={`mb-1 flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left text-[11px] ${activeNav === label ? "border border-orange-500/20 bg-[#182321] text-orange-300" : "text-slate-400 hover:bg-[#12201e] hover:text-slate-200"}`}><Icon size={14}/>{label}{label === "VM-VMS Agent" && <span className="ml-auto rounded bg-orange-500 px-1 text-[8px] font-bold text-black">Paper</span>}</button>)}
-        </div>)}
-        <div className="mt-auto rounded-md border border-[#1b3330] bg-[#0d1b19] p-3">
-          <div className="text-[10px] text-slate-500">Risk Score</div><div className="mt-2 h-1 rounded bg-[#263c37]"><div className="h-1 w-[12%] rounded bg-emerald-400"/></div><div className="mt-1 text-right text-[9px] text-slate-500">12/100</div>
-          <div className="mt-2 text-[10px]">Live execution: <b className="text-emerald-400">DISABLED</b></div>
-        </div>
-      </aside>
+    <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 lg:px-7">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-orange-300">Market operations</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-white">Trading workstation</h1><p className="mt-1 text-[11px] text-slate-500">Connect market data, select instruments, monitor candle quality and review paper execution.</p></div>
+        <div className="text-right text-[10px] text-slate-500">Last status refresh <span className="ml-1 text-slate-300">{time(lastRefresh)}</span><div className="mt-1">Automatic refresh every 5 seconds</div></div>
+      </div>
 
-      <section className="grid min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_150px] lg:grid-cols-[minmax(360px,1.12fr)_minmax(270px,.9fr)_minmax(245px,.72fr)]">
-        <div className="flex min-h-0 min-w-0 flex-col border-r border-[#203431]">
-          <div className="flex h-10 shrink-0 items-center gap-5 border-b border-[#203431] px-4 text-[11px]">
-            {["Auto Trade Pipeline", "Strategy Logic"].map(t => <button key={t} onClick={() => setCenterTab(t)} className={`h-full border-b-2 ${centerTab === t ? "border-orange-500 text-white" : "border-transparent text-slate-500"}`}>{t}</button>)}
-          </div>
-          <div className="flex items-center justify-between px-4 py-3"><div className="text-[12px] text-slate-300">vm-vms research agent v1.0</div><div className="flex gap-2"><button onClick={() => void refresh()} className="rounded-md bg-[#182725] px-3 py-2 text-[10px] hover:bg-[#233632]">Refresh</button><span className="rounded-md bg-orange-500 px-3 py-2 text-[10px] font-semibold text-[#1c1007]">↻ Refresh Status</span></div></div>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-4">
-            {centerTab === "Auto Trade Pipeline" ? pipeline.map(({ name, detail, icon: Icon, state, active }) => <div key={name} className="flex items-center gap-3 rounded-lg border border-[#25413b] bg-[#0c1c19] px-3 py-3">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#172b26] text-emerald-300"><Icon size={16}/></div>
-              <div className="min-w-0 flex-1"><div className="text-[12px] font-semibold text-slate-100">{name}</div><div className="mt-1 truncate text-[10px] text-slate-500">{detail}</div></div>
-              <span className={`rounded px-2 py-1 text-[9px] ${active ? "bg-emerald-500/10 text-emerald-300" : "bg-[#1c2b29] text-slate-500"}`}>{state}</span>
-            </div>) : <div className="rounded-lg border border-[#25413b] bg-[#0c1c19] p-4 text-[11px] leading-6 text-slate-400">Strategy: Volatility momentum + relative volume + first pullback. Confirmation uses completed 5-minute candles only. The live scanner scheduler is not connected yet, so no active signal is generated by this dashboard.</div>}
-            {error && <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-[10px] text-rose-200"><AlertTriangle className="mr-1 inline" size={13}/>{error}</div>}
-          </div>
-        </div>
+      {toast && <div className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-[11px] ${toast.kind === "error" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : toast.kind === "success" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-slate-600 bg-slate-800 text-slate-200"}`}><span className="flex items-center gap-2">{toast.kind === "error" ? <AlertTriangle size={14}/> : <Check size={14}/ >}{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>}
 
-        <div className="flex min-h-0 min-w-0 flex-col border-r border-[#203431]">
-          <div className="flex h-10 shrink-0 items-center gap-5 border-b border-[#203431] px-4 text-[11px]"><button className="h-full border-b-2 border-orange-500 text-white">Signals</button><button className="text-slate-500" onClick={() => setActiveTab("Open Orders")}>Order Book</button></div>
-          <div className="flex items-center justify-between px-4 py-3"><span className="text-[11px] text-slate-300">Momentum · VWAP · EMA · Volume</span><span className="text-[9px] text-slate-500">{updated || "—"}</span></div>
-          <div className="grid grid-cols-[1.1fr_.8fr_.8fr_.7fr] border-b border-[#203431] px-4 py-2 text-[9px] uppercase tracking-wider text-slate-500"><span>Signal</span><span>Value</span><span>Strength</span><span>Action</span></div>
-          <div className="flex flex-1 flex-col items-center justify-center px-5 text-center">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#10211e] text-slate-500"><Signal size={18}/></div>
-            <div className="text-[12px] text-slate-300">Scanner not connected</div>
-            <div className="mt-1 max-w-[230px] text-[10px] leading-5 text-slate-500">Signal generation is disabled until validated market-quality inputs and the continuous scanner are connected.</div>
-            <span className="mt-3 rounded bg-[#1b2926] px-2 py-1 text-[9px] text-amber-300">WAITING FOR DATA</span>
-          </div>
-          <div className="border-t border-[#203431] px-4 py-3"><div className="mb-2 text-[9px] uppercase tracking-widest text-slate-500">Watchlist / Subscribed instruments</div><div className="flex items-center justify-between text-[11px]"><span className="flex items-center gap-2 text-slate-300"><i className="h-1.5 w-1.5 rounded-full bg-amber-400"/>Selected Kotak instruments</span><span className="text-slate-400">{status?.market_feed?.subscribed_instruments ?? 0}</span></div></div>
-        </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric label="Market feed" value={feed?.state?.toUpperCase() ?? "STOPPED"} note={feed?.stale ? "Last message is stale" : `${feed?.subscribed_instruments ?? 0} subscribed instruments`} accent={feedHealthy ? "text-emerald-300" : "text-amber-300"}/>
+        <Metric label="Candle history" value={String(history.length)} note={`${warmSymbols} symbols warmed · ${status?.market_history?.minimum_warmup_candles ?? 201} candles required`}/>
+        <Metric label="Paper positions" value={String(portfolio?.positions?.length ?? 0)} note={`${status?.paper_storage?.fills ?? 0} durable simulated fills`}/>
+        <Metric label="Paper P&L" value={money(pnl)} note="Derived from confirmed simulated fills" accent={pnl >= 0 ? "text-emerald-300" : "text-rose-300"}/>
+      </div>
 
-        <div className="flex min-h-0 min-w-0 flex-col">
-          <div className="flex h-10 shrink-0 items-center gap-5 border-b border-[#203431] px-4 text-[11px]"><button onClick={() => setRightTab("Executor")} className={`h-full border-b-2 ${rightTab === "Executor" ? "border-orange-500 text-white" : "border-transparent text-slate-500"}`}>Executor</button><button onClick={() => setRightTab("Risk")} className={`h-full border-b-2 ${rightTab === "Risk" ? "border-orange-500 text-white" : "border-transparent text-slate-500"}`}>Risk</button></div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {rightTab === "Executor" ? <>
-              <div className="grid grid-cols-2 gap-2"><Stat label="Session P&L" value={`₹${(portfolio?.total_pnl ?? 0).toFixed(2)}`} tone={(portfolio?.total_pnl ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}/><Stat label="Trades / Fills" value={String(status?.paper_storage?.fills ?? 0)} tone="text-orange-400"/><Stat label="Win Rate" value="—"/><Stat label="Max Drawdown" value="—" tone="text-rose-400"/></div>
-              <div className="mb-2 mt-5 text-[9px] uppercase tracking-widest text-slate-500">Position Config</div>
-              {[[ "Open positions", String(positions.length) ], ["Entry mode", "Paper only"], ["Order storage", status?.paper_storage?.durable ? "SQLite durable" : "Unavailable"], ["Entry control", status?.paper_entries_paused ? "Paused" : "Check backend"]].map(([k,v]) => <div key={k} className="mb-1.5 flex justify-between rounded-md border border-[#1c302c] bg-[#0d1a18] px-3 py-2.5 text-[10px]"><span className="text-slate-500">{k}</span><b className="text-slate-200">{v}</b></div>)}
-              <div className="mt-4 rounded-md border border-emerald-500/20 bg-emerald-500/5 p-3 text-[10px] leading-5 text-emerald-200"><LockKeyhole className="mr-1 inline" size={12}/>Live execution DISABLED. Dashboard controls cannot submit broker orders.</div>
-            </> : <>
-              <div className="grid grid-cols-2 gap-2"><Stat label="Daily realized P&L" value={`₹${(portfolio?.realized_pnl ?? 0).toFixed(2)}`}/><Stat label="Unrealized P&L" value={`₹${(portfolio?.unrealized_pnl ?? 0).toFixed(2)}`}/></div>
-              <div className="mb-2 mt-5 text-[9px] uppercase tracking-widest text-slate-500">Backend risk controls</div>
-              {[[ "Global kill switch", status?.kill_switch_enabled ? "ENABLED" : "CHECK" ], ["New paper entries", status?.paper_entries_paused ? "PAUSED" : "NOT PAUSED"], ["Live order adapter", "DISABLED"], ["Manual order endpoint", "DISABLED"], ["Signal timeframe", "5 MIN · CLOSED BAR"]].map(([k,v]) => <div key={k} className="mb-1.5 flex justify-between rounded-md border border-[#1c302c] bg-[#0d1a18] px-3 py-2.5 text-[10px]"><span className="text-slate-500">{k}</span><b className="text-emerald-300">{v}</b></div>)}
-            </>}
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.35fr)]">
+        <Section title="01 · Kotak Neo connection" subtitle="Local-only authentication · credentials are kept in component memory and cleared after login">
+          <div className="space-y-3 p-4">
+            <div className="flex items-center justify-between"><StatusPill good={kotakConnected}>{kotakConnected ? "Connected" : loginPending ? "MPIN required" : "Not connected"}</StatusPill><span className="text-[10px] text-slate-500">Market data only · no broker orders</span></div>
+            {!kotakConnected && !loginPending && <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-[10px] text-slate-400 sm:col-span-2">Consumer key<input value={consumerKey} onChange={e => setConsumerKey(e.target.value)} type="password" autoComplete="off" placeholder="Kotak consumer key" className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[12px] text-white outline-none focus:border-orange-400"/></label>
+              <label className="text-[10px] text-slate-400">Registered mobile<input value={mobile} onChange={e => setMobile(e.target.value)} autoComplete="off" placeholder="Mobile number" className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[12px] text-white outline-none focus:border-orange-400"/></label>
+              <label className="text-[10px] text-slate-400">UCC<input value={ucc} onChange={e => setUcc(e.target.value)} autoComplete="off" placeholder="Client UCC" className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[12px] text-white outline-none focus:border-orange-400"/></label>
+              <label className="text-[10px] text-slate-400 sm:col-span-2">6-digit authenticator TOTP<input value={totp} onChange={e => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="••••••" className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[12px] tracking-[.3em] text-white outline-none focus:border-orange-400"/></label>
+              <button disabled={busy !== "" || !consumerKey || !mobile || !ucc || totp.length !== 6} onClick={() => void connectKotak()} className="flex items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-[11px] font-semibold text-[#1b1108] disabled:cursor-not-allowed disabled:opacity-40 sm:col-span-2">{busy === "login" ? "Connecting…" : <><KeyRound size={14}/> Start Kotak login</>}</button>
+            </div>}
+            {loginPending && !kotakConnected && <div className="space-y-3"><label className="block text-[10px] text-slate-400">Kotak MPIN<input value={mpin} onChange={e => setMpin(e.target.value)} type="password" autoComplete="off" placeholder="Enter MPIN" className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[12px] text-white outline-none focus:border-orange-400"/></label><div className="flex gap-2"><button disabled={busy !== "" || !mpin} onClick={() => void validateMpin()} className="rounded-lg bg-orange-500 px-4 py-2.5 text-[11px] font-semibold text-[#1b1108] disabled:opacity-40">{busy === "mpin" ? "Validating…" : "Validate MPIN"}</button><button onClick={() => { setLoginPending(false); setMpin(""); }} className="rounded-lg border border-[#29413e] px-4 py-2.5 text-[11px] text-slate-300">Cancel</button></div></div>}
+            {kotakConnected && <div className="flex flex-wrap gap-2"><button disabled={busy !== ""} onClick={() => void refreshMaster()} className="flex items-center gap-2 rounded-lg border border-[#315047] bg-[#11221e] px-3 py-2.5 text-[10px] text-emerald-200 disabled:opacity-40">{busy === "master" ? "Refreshing…" : <><Database size={13}/> Refresh instrument master</>}</button><button disabled={busy !== ""} onClick={() => void disconnect()} className="flex items-center gap-2 rounded-lg border border-rose-500/25 px-3 py-2.5 text-[10px] text-rose-300 disabled:opacity-40"><Unplug size={13}/> Disconnect</button></div>}
+            <p className="flex items-start gap-2 rounded-lg bg-[#101f1c] p-3 text-[10px] leading-5 text-slate-500"><LockKeyhole size={13} className="mt-0.5 shrink-0 text-emerald-400"/>This panel is intended for localhost use. Do not expose the dashboard or credential endpoints to the public internet. Credentials are not saved by this page.</p>
           </div>
-        </div>
+        </Section>
 
-        <div className="col-span-1 flex min-h-0 flex-col border-t border-[#203431] lg:col-span-3">
-          <div className="flex h-10 shrink-0 items-center gap-5 border-b border-[#203431] px-4 text-[11px]">{(["Trade History", "Open Orders", "PnL Tracker", "Audit Log"] as Tab[]).map(t => <button key={t} onClick={() => setActiveTab(t)} className={`h-full border-b-2 ${activeTab === t ? "border-orange-500 text-white" : "border-transparent text-slate-500"}`}>{t}</button>)}</div>
-          <div className="grid grid-cols-[1.1fr_.7fr_.7fr_.7fr_.8fr] border-b border-[#203431] px-4 py-2 text-[9px] uppercase tracking-wider text-slate-500"><span>Time / Instrument</span><span>Side</span><span>Price</span><span>Quantity</span><span>Status / P&L</span></div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
-            {activeTab === "Open Orders" && orders.length > 0 ? orders.map((order,i)=><div key={`${order.symbol ?? "order"}-${order.created_at ?? i}-${i}`} className="grid grid-cols-[1.1fr_.7fr_.7fr_.7fr_.8fr] border-b border-[#172824] py-2 text-[10px]"><span className="text-slate-200">{order.symbol ?? "—"}<span className="ml-2 text-[9px] text-slate-500">{order.created_at ? new Date(order.created_at).toLocaleTimeString() : ""}</span></span><span>{order.side ?? "—"}</span><span>{typeof order.average_price === "number" ? `₹${order.average_price.toFixed(2)}` : "—"}</span><span>{order.quantity ?? "—"}</span><span className="text-orange-300">{order.status ?? "Unknown"}</span></div>) : activeTab === "Trade History" && positions.length > 0 ? positions.map((p,i)=><div key={p.symbol+i} className="grid grid-cols-[1.1fr_.7fr_.7fr_.7fr_.8fr] border-b border-[#172824] py-2 text-[10px]"><span className="text-slate-200">{p.symbol}</span><span>{p.side}</span><span>₹{p.average_price.toFixed(2)}</span><span>{p.quantity}</span><span className="text-emerald-300">Open paper</span></div>) : <div className="py-3 text-[10px] text-slate-500">{activeTab === "Open Orders" ? "No paper orders returned by the backend." : activeTab === "PnL Tracker" ? `Realized ₹${(portfolio?.realized_pnl ?? 0).toFixed(2)} · Unrealized ₹${(portfolio?.unrealized_pnl ?? 0).toFixed(2)} · Total ₹${(portfolio?.total_pnl ?? 0).toFixed(2)}` : activeTab === "Audit Log" ? "Audit events will appear here when the backend exposes the audit query endpoint." : "No paper trades recorded by the backend yet."}</div>}
+        <Section title="02 · Instrument universe & market feed" subtitle="Choose catalogue instruments before requesting quotes or starting the read-only SFeed">
+          <div className="space-y-3 p-4">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1"><Search size={14} className="absolute left-3 top-3 text-slate-500"/><input value={instrumentQuery} onChange={e => setInstrumentQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") void searchInstruments(); }} placeholder="Search symbol or underlying (e.g. NIFTY)" className="w-full rounded-lg border border-[#29413e] bg-[#07110f] py-2.5 pl-9 pr-3 text-[11px] text-white outline-none focus:border-orange-400"/></div>
+              <button disabled={!kotakConnected || busy !== "" || !instrumentQuery.trim()} onClick={() => void searchInstruments()} className="rounded-lg border border-[#315047] px-4 py-2.5 text-[10px] text-emerald-200 disabled:opacity-40">{busy === "search" ? "Searching…" : "Search catalogue"}</button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500"><span>{instruments.length} results · {selectedCount}/50 selected</span><button onClick={() => setSelectedKeys([])} className="text-slate-400 hover:text-white">Clear selection</button></div>
+            <div className="max-h-[245px] overflow-auto rounded-lg border border-[#203632]">
+              {instruments.length ? instruments.map(item => <label key={item.key} className="flex cursor-pointer items-center gap-3 border-b border-[#1a2c29] px-3 py-2.5 last:border-0 hover:bg-[#10201d]"><input type="checkbox" checked={selectedKeys.includes(item.key)} onChange={() => toggleInstrument(item.key)} className="accent-orange-500"/><span className="min-w-0 flex-1"><span className="block text-[11px] text-slate-200">{item.symbol}</span><span className="text-[9px] text-slate-500">{item.exchange} · {item.kind}{item.expiry ? ` · ${item.expiry}` : ""}{item.strike ? ` · ${item.strike} ${item.right ?? ""}` : ""}</span></span><span className="text-[9px] text-slate-500">Lot {item.lot_size ?? "—"}</span></label>) : <div className="px-3 py-8 text-center text-[10px] text-slate-600">{kotakConnected ? "Search the loaded instrument catalogue to select symbols." : "Connect Kotak Neo and refresh the instrument master first."}</div>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button disabled={!kotakConnected || !selectedCount || busy !== ""} onClick={() => void loadQuotes()} className="flex items-center gap-2 rounded-lg border border-[#315047] px-3 py-2.5 text-[10px] text-emerald-200 disabled:opacity-40">{busy === "quotes" ? "Fetching…" : <><BarChart3 size={13}/> Fetch quote snapshot</>}</button>
+              <button disabled={!kotakConnected || !selectedCount || busy !== ""} onClick={() => void startFeed()} className="flex items-center gap-2 rounded-lg bg-emerald-500 px-3 py-2.5 text-[10px] font-semibold text-[#06130f] disabled:opacity-40">{busy === "feed-start" ? "Starting…" : <><Wifi size={13}/> Start read-only feed</>}</button>
+              <button disabled={busy !== "" || !feed?.connected} onClick={() => void stopFeed()} className="flex items-center gap-2 rounded-lg border border-rose-500/25 px-3 py-2.5 text-[10px] text-rose-300 disabled:opacity-40">{busy === "feed-stop" ? "Stopping…" : <><WifiOff size={13}/> Stop feed</>}</button>
+            </div>
+            {quotes.length > 0 && <div className="overflow-x-auto rounded-lg border border-[#203632]"><div className="border-b border-[#203632] px-3 py-2 text-[10px] font-medium text-slate-300">Latest read-only quote snapshot</div><table className="w-full text-left text-[10px]"><thead className="text-slate-500"><tr><th className="px-3 py-2">Instrument</th><th className="px-3 py-2">LTP</th><th className="px-3 py-2">Change</th><th className="px-3 py-2">Volume</th></tr></thead><tbody>{quotes.map((quote, index) => <tr key={quote.symbol + index} className="border-t border-[#1a2c29]"><td className="px-3 py-2 text-slate-200">{quote.symbol}</td><td className="px-3 py-2 tabular-nums">{money(quote.last_price ?? quote.ltp ?? quote.close)}</td><td className="px-3 py-2">{typeof quote.change_percent === "number" ? `${quote.change_percent.toFixed(2)}%` : "—"}</td><td className="px-3 py-2">{quote.volume?.toLocaleString("en-IN") ?? "—"}</td></tr>)}</tbody></table></div>}
           </div>
+        </Section>
+      </div>
+
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(330px,.85fr)]">
+        <Section title="03 · Candle quality & scanner readiness" subtitle="The system must have validated completed 5-minute candles and quality baselines before signal generation">
+          <div className="grid gap-3 p-4 sm:grid-cols-3">
+            <div className="rounded-lg border border-[#203632] bg-[#081310] p-3"><div className="text-[10px] text-slate-500">Feed state</div><div className={`mt-2 text-[13px] font-semibold ${feedHealthy ? "text-emerald-300" : "text-amber-300"}`}>{feed?.state ?? "stopped"}{feed?.stale ? " · stale" : ""}</div><div className="mt-1 text-[9px] text-slate-600">Last tick {time(feed?.last_message_at)}</div></div>
+            <div className="rounded-lg border border-[#203632] bg-[#081310] p-3"><div className="text-[10px] text-slate-500">Last completed candle</div><div className="mt-2 text-[13px] font-semibold text-slate-200">{time(feed?.last_candle_at)}</div><div className="mt-1 text-[9px] text-slate-600">{history.length} symbols in candle cache</div></div>
+            <div className="rounded-lg border border-[#203632] bg-[#081310] p-3"><div className="text-[10px] text-slate-500">Scanner integration</div><div className={`mt-2 text-[13px] font-semibold ${scannerReady ? "text-emerald-300" : "text-amber-300"}`}>{scannerReady ? "Connected" : "Not connected"}</div><div className="mt-1 text-[9px] text-slate-600">No signals will be invented</div></div>
+          </div>
+          <div className="overflow-x-auto px-4 pb-4"><table className="w-full min-w-[480px] text-left text-[10px]"><thead className="text-[9px] uppercase tracking-wider text-slate-500"><tr><th className="py-2">Symbol</th><th className="py-2">5m candles</th><th className="py-2">Warm-up</th><th className="py-2">Latest completed</th></tr></thead><tbody>{latestHistory.length ? latestHistory.map(item => <tr key={item.symbol} className="border-t border-[#1a2c29]"><td className="py-2.5 text-slate-200">{item.symbol}</td><td className="py-2.5 tabular-nums">{item.candles}</td><td className="py-2.5"><StatusPill good={item.warm}>{item.warm ? "Ready" : "Warming"}</StatusPill></td><td className="py-2.5 text-slate-400">{time(item.latest_candle_at)}</td></tr>) : <tr><td colSpan={4} className="py-6 text-center text-slate-600">No candle history yet. Start the Kotak feed after selecting instruments.</td></tr>}</tbody></table></div>
+          <div className="mx-4 mb-4 flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-200"><CircleHelp size={14} className="mt-0.5 shrink-0"/>Current backend reports scanner_connected=false. Candle aggregation is available, but continuous scanner scheduling, average-turnover quality gating and automatic signal-to-paper orchestration are not yet connected.</div>
+        </Section>
+
+        <Section title="04 · Risk & execution safeguards" subtitle="Read-only state from the backend · no order-entry controls on this screen">
+          <div className="space-y-2 p-4">
+            {[
+              ["Execution mode", status?.mode ?? "PAPER", true],
+              ["Paper entries", status?.paper_entries_paused ? "PAUSED" : "NOT PAUSED", Boolean(status?.paper_entries_paused)],
+              ["Global kill switch", status?.kill_switch_enabled ? "ENABLED" : "CHECK", Boolean(status?.kill_switch_enabled)],
+              ["Live order adapter", status?.live_order_adapter_enabled ? "ENABLED" : "DISABLED", !status?.live_order_adapter_enabled],
+              ["Manual order API", "DISABLED", true],
+              ["Durable paper journal", status?.paper_storage?.durable ? "SQLITE ACTIVE" : "UNAVAILABLE", Boolean(status?.paper_storage?.durable)],
+            ].map(([label, value, safe]) => <div key={String(label)} className="flex items-center justify-between gap-3 rounded-lg border border-[#203632] bg-[#081310] px-3 py-2.5"><span className="text-[10px] text-slate-500">{label}</span><span className={`text-[10px] font-semibold ${safe ? "text-emerald-300" : "text-amber-300"}`}>{value}</span></div>)}
+            <div className="mt-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3"><div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-200"><ShieldCheck size={15}/> Live execution hard-locked</div><p className="mt-1 text-[10px] leading-5 text-slate-500">VM-VMS is paper-only. Kotak integration is used for read-only market data. This dashboard cannot place broker orders or enable live trading.</p></div>
+          </div>
+        </Section>
+      </div>
+
+      <Section title="05 · Paper portfolio & order journal" subtitle="Positions are reconstructed from confirmed simulated fills; pending orders are not trades" action={<div className="flex rounded-lg border border-[#29443e] p-0.5"><button onClick={() => setActiveTable("positions")} className={`rounded-md px-3 py-1.5 text-[10px] ${activeTable === "positions" ? "bg-[#203a33] text-white" : "text-slate-500"}`}>Positions</button><button onClick={() => setActiveTable("orders")} className={`rounded-md px-3 py-1.5 text-[10px] ${activeTable === "orders" ? "bg-[#203a33] text-white" : "text-slate-500"}`}>Orders ({orders.length})</button></div>}>
+        <div className="grid gap-3 border-b border-[#203632] p-4 sm:grid-cols-3"><Metric label="Realized P&L" value={money(portfolio?.realized_pnl)} accent={(portfolio?.realized_pnl ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}/><Metric label="Unrealized P&L" value={money(portfolio?.unrealized_pnl)} accent={(portfolio?.unrealized_pnl ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}/><Metric label="Total P&L" value={money(portfolio?.total_pnl)} accent={pnl >= 0 ? "text-emerald-300" : "text-rose-300"}/></div>
+        <div className="overflow-x-auto">
+          {activeTable === "positions" ? <table className="w-full min-w-[560px] text-left text-[10px]"><thead className="bg-[#091310] text-[9px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Instrument</th><th className="px-4 py-3">Side</th><th className="px-4 py-3">Quantity</th><th className="px-4 py-3">Average</th><th className="px-4 py-3">Mark</th><th className="px-4 py-3">Unrealized P&L</th></tr></thead><tbody>{portfolio?.positions?.length ? portfolio.positions.map((position, index) => <tr key={position.symbol + index} className="border-t border-[#1a2c29]"><td className="px-4 py-3 font-medium text-slate-200">{position.symbol}</td><td className="px-4 py-3">{position.side}</td><td className="px-4 py-3 tabular-nums">{position.quantity}</td><td className="px-4 py-3 tabular-nums">{money(position.average_price)}</td><td className="px-4 py-3 tabular-nums">{money(position.mark_price)}</td><td className={`px-4 py-3 tabular-nums ${(position.unrealized_pnl ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{money(position.unrealized_pnl)}</td></tr>) : <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-600">No open paper positions.</td></tr>}</tbody></table>
+          : <table className="w-full min-w-[560px] text-left text-[10px]"><thead className="bg-[#091310] text-[9px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Instrument</th><th className="px-4 py-3">Side</th><th className="px-4 py-3">Quantity</th><th className="px-4 py-3">Limit price</th><th className="px-4 py-3">Filled</th><th className="px-4 py-3">Status</th></tr></thead><tbody>{orders.length ? orders.map((order, index) => <tr key={order.order_id ?? index} className="border-t border-[#1a2c29]"><td className="px-4 py-3 font-medium text-slate-200">{order.symbol ?? "—"}</td><td className="px-4 py-3">{order.side ?? "—"}</td><td className="px-4 py-3 tabular-nums">{order.quantity ?? "—"}</td><td className="px-4 py-3 tabular-nums">{money(order.limit_price)}</td><td className="px-4 py-3 tabular-nums">{order.filled_quantity ?? 0}</td><td className="px-4 py-3 text-orange-300">{order.status ?? "—"}</td></tr>) : <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-600">No paper orders in the journal.</td></tr>}</tbody></table>}
         </div>
-      </section>
+      </Section>
+
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#203632] py-3 text-[9px] text-slate-600"><span>VM-VMS 1.0 · NSE cash equities & index options · Completed 5-minute candles</span><span>Paper trading only · Live broker order placement disabled</span></footer>
     </div>
-    <footer className="flex h-[22px] items-center justify-between border-t border-[#203431] bg-[#091412] px-3 text-[9px] text-slate-500"><div className="flex items-center gap-4"><StatusDot good={apiOnline}>Paper API {apiOnline ? "Online" : "Offline"}</StatusDot><span>VM-VMS · NSE / NFO</span><span>Feed: {feedLive ? "Kotak Neo SFeed" : "Not connected"}</span></div><div className="hidden items-center gap-4 sm:flex"><span>No real funds at risk</span><span>Strategy: Volatility Momentum</span><span>Updated {updated || "—"}</span></div></footer>
   </main>;
 }
