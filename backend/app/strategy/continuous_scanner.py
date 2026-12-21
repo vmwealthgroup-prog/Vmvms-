@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Callable, Mapping
 
-from backend.app.execution.paper_broker import PaperBroker, OrderSide
+from backend.app.execution.paper_broker import PaperBroker
 from backend.app.execution.models import OrderStatus
 from backend.app.market_data.history_store import CandleHistoryStore
 from backend.app.market_data.models import Candle
@@ -258,18 +258,18 @@ class ContinuousPaperScanner:
                                         "reason": "Risk-approved quantity is below configured cap"}
                     self._counts["rejected"] += 1
                     return self._last_event
-                order = self.broker.submit(
-                    signal.symbol,
-                    OrderSide.BUY if direction is TradeDirection.LONG else OrderSide.SELL,
-                    quantity, limit_price=entry,
-                )
-                self._counts["orders"] += 1
+                # Scanner output is signal-only. Order submission belongs to a
+                # separate, explicitly approved execution workflow.
                 self._last_event = {
-                    "event": "PAPER_ORDER_PENDING", "symbol": signal.symbol,
+                    "event": "PAPER_SIGNAL_READY", "symbol": signal.symbol,
+                    "side": signal.side.value,
                     "candle_timestamp": signal.candle_timestamp,
-                    "order_id": order.order_id, "quantity": quantity,
+                    "quantity_preview": quantity,
                     "entry": entry, "stop": stop, "target": target,
-                    "reason": "Risk approved; simulated pending order only; no fill assumed",
+                    "risk_amount": decision.allowed_risk_amount,
+                    "reward_risk": decision.planned_reward_risk,
+                    "order_submitted": False,
+                    "reason": "Signal passed validation and risk preview; manual execution approval is still required",
                 }
                 return self._last_event
             except (ValueError, RuntimeError) as exc:
