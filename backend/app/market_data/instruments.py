@@ -89,6 +89,21 @@ def _parse_date(value: str) -> date:
     raise ValueError(f"Unsupported instrument expiry date: {value!r}")
 
 
+def _parse_expiry(value: str) -> date:
+    """Parse a calendar date or Kotak's integer epoch with its documented offset."""
+    if value.lstrip("-").isdigit():
+        epoch = int(value)
+        if epoch <= 0:
+            raise ValueError("Instrument expiry epoch must be positive")
+        try:
+            return datetime.fromtimestamp(
+                epoch + 315511200, tz=ZoneInfo("Asia/Kolkata")
+            ).date()
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError(f"Instrument expiry epoch is out of range: {value!r}") from exc
+    return _parse_date(value)
+
+
 def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
     instruments: list[Instrument] = []
     seen: set[tuple[str, str]] = set()
@@ -145,15 +160,7 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             raise ValueError(f"Invalid lot size, tick size or strike for {symbol}")
         expiry = None
         if row.get("expiry"):
-            expiry_raw = row["expiry"]
-            if expiry_raw.lstrip("-").isdigit():
-                epoch = int(float(expiry_raw))
-                if epoch > 0:
-                    expiry = datetime.fromtimestamp(
-                        epoch + 315511200, tz=ZoneInfo("Asia/Kolkata")
-                    ).date()
-            else:
-                expiry = _parse_date(expiry_raw)
+            expiry = _parse_expiry(row["expiry"])
         right_text = row.get("right", "").upper()
         right = OptionRight(right_text) if right_text in {"CE", "PE"} else None
         underlying = row.get("underlying", "").upper() or None
@@ -193,8 +200,8 @@ def resolve_index_option(
     exclude_expiry_day: bool = True,
 ) -> OptionContract:
     """Select nearest non-expired expiry and nearest one-strike-ITM contract."""
-    if spot_price <= 0:
-        raise ValueError("Spot price must be positive")
+    if not isfinite(spot_price) or spot_price <= 0:
+        raise ValueError("Spot price must be finite and positive")
     candidates = [
         item for item in instruments
         if item.active
