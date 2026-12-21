@@ -125,6 +125,19 @@ class PaperBroker:
         self._orders[order_id] = updated_order
         return fill
 
+    def cancel_order(self, order_id: str) -> PaperOrder:
+        """Cancel the unfilled remainder of a pending or partially filled order."""
+        order = self._orders.get(order_id)
+        if order is None:
+            raise ValueError("Unknown paper order ID")
+        if order.status not in {OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED}:
+            raise ValueError("Only pending or partially filled orders can be cancelled")
+        cancelled = replace(order, status=OrderStatus.CANCELLED)
+        if self.order_store is not None:
+            self.order_store.update_order_status(cancelled, expected_status=order.status)
+        self._orders[order_id] = cancelled
+        return cancelled
+
     def get_order(self, order_id: str) -> PaperOrder | None:
         return self._orders.get(order_id)
 
