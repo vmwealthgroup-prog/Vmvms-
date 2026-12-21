@@ -26,7 +26,6 @@ settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
 paper_order_store = SQLitePaperOrderStore(settings.paper_database_path)
 paper_broker = PaperBroker(settings.trading_mode, order_store=paper_order_store)
-paper_portfolio = PaperPortfolio(broker=paper_broker, journal=paper_order_store)
 if settings.global_kill_switch:
     paper_broker.pause_entries()
 
@@ -522,7 +521,8 @@ def list_paper_orders():
 @app.get("/api/paper/portfolio")
 def paper_portfolio_snapshot():
     """Read-only positions reconstructed from confirmed durable paper fills."""
-    snapshot = paper_portfolio.snapshot()
+    portfolio = PaperPortfolio(broker=paper_broker, journal=paper_order_store)
+    snapshot = portfolio.snapshot()
     return {
         "mode": "PAPER",
         "positions": [
