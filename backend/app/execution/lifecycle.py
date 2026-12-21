@@ -17,13 +17,15 @@ class OrderLifecycleManager:
 
     def __init__(self) -> None:
         self._orders: dict[str, ManagedOrder] = {}
-        self._processed_events: set[str] = set()
+        self._processed_events: dict[str, OrderUpdate] = {}
 
     def register(self, order_id: str, symbol: str, quantity: int) -> ManagedOrder:
-        if not order_id.strip() or not symbol.strip():
+        if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("Order ID and symbol are required")
-        if quantity <= 0:
-            raise ValueError("Order quantity must be positive")
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError("Order ID and symbol are required")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError("Order quantity must be a positive integer")
         if order_id in self._orders:
             existing = self._orders[order_id]
             if existing.symbol == symbol and existing.quantity == quantity:
@@ -40,11 +42,25 @@ class OrderLifecycleManager:
         return list(self._orders.values())
 
     def apply_update(self, update: OrderUpdate) -> ManagedOrder:
-        if not update.event_id.strip():
+        if not isinstance(update, OrderUpdate):
+            raise ValueError("A normalized OrderUpdate is required")
+        if not isinstance(update.event_id, str) or not update.event_id.strip():
             raise ValueError("Broker event ID is required for idempotency")
-        if update.event_id in self._processed_events:
+        previous_event = self._processed_events.get(update.event_id)
+        if previous_event is not None:
+            if previous_event != update:
+                raise ValueError("Conflicting payload for previously processed broker event")
             return self._require_order(update.order_id)
+
         current = self._require_order(update.order_id)
+        if not isinstance(update.status, OrderStatus):
+            raise ValueError("Unsupported order status")
+        if (
+            isinstance(update.filled_quantity, bool)
+            or not isinstance(update.filled_quantity, int)
+            or update.filled_quantity < 0
+        ):
+            raise ValueError("Filled quantity must be a non-negative integer")
         if current.status in TERMINAL_ORDER_STATUSES:
             raise ValueError("Terminal order cannot accept further updates")
         if update.filled_quantity < current.filled_quantity:
@@ -60,7 +76,13 @@ class OrderLifecycleManager:
         if update.status in {OrderStatus.CANCELLED, OrderStatus.REJECTED, OrderStatus.EXPIRED} and update.filled_quantity != current.filled_quantity:
             raise ValueError("Terminal non-fill status must preserve cumulative filled quantity")
         if update.filled_quantity > 0:
-            if update.average_fill_price is None or not isfinite(update.average_fill_price) or update.average_fill_price <= 0:
+            price = update.average_fill_price
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, (int, float))
+                or not isfinite(price)
+                or price <= 0
+            ):
                 raise ValueError("A positive finite average fill price is required after any fill")
         elif update.average_fill_price is not None:
             raise ValueError("Average fill price must be absent when no quantity has filled")
@@ -68,10 +90,7 @@ class OrderLifecycleManager:
             raise ValueError("Cancel-pending order cannot return to pending")
         if update.status == OrderStatus.PENDING and current.status != OrderStatus.PENDING:
             raise ValueError("Order cannot move backwards to pending")
-        if current.filled_quantity > 0 and update.status in {OrderStatus.REJECTED, OrderStatus.EXPIRED}:
-            # A partially filled remainder can be rejected/expired, but the
-            # cumulative fill and its average price must remain represented.
-            pass
+
         updated = ManagedOrder(
             order_id=current.order_id,
             symbol=current.symbol,
@@ -82,7 +101,7 @@ class OrderLifecycleManager:
             rejection_reason=update.reason if update.status == OrderStatus.REJECTED else None,
         )
         self._orders[update.order_id] = updated
-        self._processed_events.add(update.event_id)
+        self._processed_events[update.event_id] = update
         return updated
 
     def _require_order(self, order_id: str) -> ManagedOrder:
