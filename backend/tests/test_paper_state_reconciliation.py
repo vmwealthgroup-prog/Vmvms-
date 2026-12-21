@@ -6,6 +6,7 @@ import pytest
 
 from backend.app.execution.journal import SQLitePaperOrderStore
 from backend.app.execution.models import OrderStatus
+from backend.app.execution.positions import ExecutionFill, ExecutionMode
 from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.protocol import OrderSide
 from backend.app.execution.reconciliation import reconcile_paper_state
@@ -173,3 +174,34 @@ def test_reconciliation_rejects_terminal_order_marked_cancelled_when_fully_fille
 
     assert not report.healthy
     assert "order_status_mismatch" in {issue.code for issue in report.issues}
+
+
+
+def test_order_store_rejects_stale_second_fill_update(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    updated_order = replace(
+        order,
+        status=OrderStatus.PARTIALLY_FILLED,
+        filled_quantity=2,
+        average_fill_price=100.0,
+    )
+
+    first_fill = ExecutionFill(
+        fill_id="fill-1",
+        order_id=order.order_id,
+        symbol=order.symbol,
+        side=order.side,
+        quantity=2,
+        price=100.0,
+        execution_mode=ExecutionMode.PAPER,
+    )
+    stale_fill = replace(first_fill, fill_id="fill-2")
+
+    store.record_fill(updated_order, first_fill)
+    with pytest.raises(ValueError, match="Stale or inconsistent"):
+        store.record_fill(updated_order, stale_fill)
+
+    assert len(store.load_fills()) == 1
+    assert store.load_orders()[0].filled_quantity == 2
