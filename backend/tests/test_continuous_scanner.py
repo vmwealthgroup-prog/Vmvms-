@@ -76,21 +76,15 @@ def test_scanner_stop_and_kill_switch_pause_paper_entries():
     assert broker.entries_paused is True
 
 
-def test_scanner_runtime_config_bounds_selected_universe_to_50_unique_symbols():
+def test_scanner_runtime_config_accepts_complete_universe_above_50_symbols():
+    selected_symbols = tuple(f"STOCK{i}" for i in range(250))
     valid = ScannerRuntimeConfig(
-        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
+        symbol="STOCK0", quantity_cap=1, start_of_day_equity=100000,
         max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
-        symbols=tuple(f"STOCK{i}" for i in range(50)),
+        symbols=selected_symbols,
     )
     valid.validate()
-    invalid = ScannerRuntimeConfig(
-        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
-        max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
-        symbols=tuple(f"STOCK{i}" for i in range(51)),
-    )
-    with pytest.raises(ValueError, match="50"):
-        invalid.validate()
-
+    assert valid.selected_symbols == selected_symbols
 
 def test_scanner_rejects_duplicate_symbols_in_selected_universe():
     invalid = ScannerRuntimeConfig(
