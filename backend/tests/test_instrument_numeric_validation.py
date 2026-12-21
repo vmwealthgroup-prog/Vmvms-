@@ -24,7 +24,7 @@ def test_rejects_invalid_precision(precision):
 
 def test_accepts_integer_lot_size_and_valid_precision():
     values = row(lot_size="25", precision="2", dticksize="5")
-    values.pop("tick_size")  # Kotak scaled field is authoritative here.
+    # The vendor-scaled field must win even if a normalized alias is present.
     result = parse_instrument_rows([values])
     assert result[0].lot_size == 25
     assert result[0].tick_size == 0.05
