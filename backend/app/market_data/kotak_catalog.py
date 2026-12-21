@@ -78,8 +78,8 @@ class KotakInstrumentCatalog:
             found.append(CatalogItem(key, item))
         return sorted(found, key=lambda x: (x.instrument.kind.value, x.instrument.symbol))[:limit]
 
-    def fno_stock_universe(self) -> list[dict[str, int | str]]:
-        """Return distinct stock underlyings backed by active NSE OPTSTK contracts."""
+    def fno_stock_universe(self) -> list[dict[str, int | str | None]]:
+        """Return active F&O underlyings and an unambiguous matching NSE cash key."""
         counts: dict[str, int] = {}
         for item in self._items.values():
             if (
@@ -90,10 +90,24 @@ class KotakInstrumentCatalog:
                 and item.expiry is not None
             ):
                 counts[item.underlying] = counts.get(item.underlying, 0) + 1
-        return [
-            {"symbol": symbol, "active_option_contracts": counts[symbol]}
-            for symbol in sorted(counts)
-        ]
+
+        cash_by_underlying: dict[str, list[str]] = {}
+        for item in self._items.values():
+            if item.active and item.exchange == "NSE" and item.kind is InstrumentKind.EQUITY:
+                base_symbol = item.symbol.split("-", 1)[0]
+                cash_by_underlying.setdefault(base_symbol, []).append(
+                    f"{item.exchange}:{item.token}" if item.token else ""
+                )
+
+        result = []
+        for symbol in sorted(counts):
+            cash_keys = [key for key in cash_by_underlying.get(symbol, []) if key]
+            result.append({
+                "symbol": symbol,
+                "active_option_contracts": counts[symbol],
+                "cash_instrument_key": cash_keys[0] if len(cash_keys) == 1 else None,
+            })
+        return result
 
     def resolve_keys(self, keys: list[str]) -> list[Instrument]:
         """Resolve UI selections by unique exchange:token catalogue keys."""
