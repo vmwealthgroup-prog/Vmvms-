@@ -1,11 +1,7 @@
 from dataclasses import dataclass
-from enum import StrEnum
 from uuid import uuid4
 
-
-class OrderSide(StrEnum):
-    BUY = "BUY"
-    SELL = "SELL"
+from backend.app.execution.protocol import OrderSide
 
 
 @dataclass(frozen=True, slots=True)
