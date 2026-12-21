@@ -826,6 +826,27 @@ def paper_portfolio_snapshot():
         "realized_pnl": snapshot.realized_pnl,
         "unrealized_pnl": snapshot.unrealized_pnl,
         "total_pnl": snapshot.total_pnl,
+        "reconciliation": {
+            "healthy": (
+                portfolio.reconciliation_report.healthy
+                if portfolio.reconciliation_report is not None else None
+            ),
+            "checked_orders": (
+                portfolio.reconciliation_report.checked_orders
+                if portfolio.reconciliation_report is not None else None
+            ),
+            "checked_fills": (
+                portfolio.reconciliation_report.checked_fills
+                if portfolio.reconciliation_report is not None else None
+            ),
+            "issues": (
+                [
+                    {"code": issue.code, "message": issue.message, "order_id": issue.order_id}
+                    for issue in portfolio.reconciliation_report.issues
+                ]
+                if portfolio.reconciliation_report is not None else []
+            ),
+        },
         "live_execution_enabled": False,
-        "message": "Positions are derived from confirmed simulated fills only; pending orders are excluded.",
+        "message": "Positions are derived from confirmed simulated fills only; pending orders are excluded. Reconciliation must be healthy before this snapshot is trusted.",
     }
