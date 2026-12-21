@@ -100,7 +100,7 @@ def run_paper_replay(
                 realized_pnl=context.realized_pnl,
                 unrealized_pnl=context.unrealized_pnl,
                 consecutive_losses=context.consecutive_losses,
-                open_positions=context.open_positions,
+                open_positions=context.open_positions + len(submitted),
                 kill_switch_active=context.kill_switch_active,
                 already_holding_symbol=context.already_holding_symbol or signal.symbol in submitted,
             ),
