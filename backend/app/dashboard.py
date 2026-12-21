@@ -68,6 +68,8 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <label>Historical warm-up end date</label><input id="historyTo" type="date">
 <button class="secondary" id="warmHistory">Load completed 5-minute history</button>
 <div class="status" id="historyStatus">History: not loaded</div>
+<button class="secondary" id="refreshQuality">Refresh live market quality</button>
+<div class="status" id="qualityStatus">Quality: unavailable until history and NSE turnover are ready</div>
 <button class="primary" id="saveRisk">Save Risk Management Settings</button>
 <div class="status" id="riskStatus">Risk settings: not loaded</div>
 <p class="muted warning">Risk values are user-entered. Broker execution is locked and remains OFF. Start Paper Auto Trade is not enabled until scanner/data/risk orchestration is fully connected.</p>
@@ -179,6 +181,17 @@ const today=new Date();
 const isoDay=value=>{const y=value.getFullYear(),m=String(value.getMonth()+1).padStart(2,"0"),day=String(value.getDate()).padStart(2,"0");return y+"-"+m+"-"+day;};
 $("historyTo").value=isoDay(today);
 const historyStart=new Date(today);historyStart.setDate(historyStart.getDate()-30);$("historyFrom").value=isoDay(historyStart);
+function qualityStatus(message,good=false){$("qualityStatus").textContent="Quality: "+message;$("qualityStatus").className="status "+(good?"ok":"");}
+$("refreshQuality").onclick=async()=>{
+ try{
+  const key=$("riskInstrumentKey").value.trim();
+  if(!key)throw new Error("Enter the NSE cash instrument catalogue key first.");
+  const turnover_from_date=$("historyFrom").value,turnover_to_date=$("historyTo").value;
+  if(!turnover_from_date||!turnover_to_date)throw new Error("Select the NSE turnover baseline date range.");
+  const result=await post("/api/market-data/quality/refresh",{key,turnover_from_date,turnover_to_date,minimum_turnover_sessions:10});
+  qualityStatus("READY · RVOL "+Number(result.rvol).toFixed(2)+" · spread "+Number(result.spread_pct).toFixed(3)+"% · NSE average turnover ₹"+Number(result.average_turnover).toLocaleString("en-IN"),true);
+ }catch(e){qualityStatus(e.message);}
+};
 $("warmHistory").onclick=async()=>{
  try{
   const key=$("riskInstrumentKey").value.trim();
