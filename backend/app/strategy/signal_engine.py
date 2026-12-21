@@ -68,6 +68,7 @@ def evaluate_momentum_pullback(
 
     long_aligned = (
         snapshot.close > snapshot.vwap
+        and snapshot.close > snapshot.ema200
         and snapshot.ema9 > snapshot.ema20
         and latest.close > latest.open
         and latest.close > prior.high
@@ -81,11 +82,12 @@ def evaluate_momentum_pullback(
             trigger_price=latest.high,
             invalidation_price=min(pullback.low, prior.low),
             rvol=rvol,
-            reason="VWAP/EMA bullish alignment; contracting first pullback; completed bullish breakout confirmation",
+            reason="VWAP/EMA9/EMA20/EMA200 bullish alignment; contracting first pullback; completed bullish breakout confirmation",
         )
 
     short_aligned = (
         snapshot.close < snapshot.vwap
+        and snapshot.close < snapshot.ema200
         and snapshot.ema9 < snapshot.ema20
         and latest.close < latest.open
         and latest.close < prior.low
@@ -99,6 +101,6 @@ def evaluate_momentum_pullback(
             trigger_price=latest.low,
             invalidation_price=max(pullback.high, prior.high),
             rvol=rvol,
-            reason="VWAP/EMA bearish alignment; contracting first pullback; completed bearish breakdown confirmation",
+            reason="VWAP/EMA9/EMA20/EMA200 bearish alignment; contracting first pullback; completed bearish breakdown confirmation",
         )
     return None
