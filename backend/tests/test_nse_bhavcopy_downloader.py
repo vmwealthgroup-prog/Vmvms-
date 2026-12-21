@@ -76,3 +76,23 @@ def test_downloader_surfaces_nse_rate_limit_without_retrying():
     with pytest.raises(RuntimeError, match="rate-limited"):
         downloader.fetch_day(date(2026, 12, 18), symbol="ABC")
     client.close()
+
+def test_archive_parser_rejects_non_csv_member():
+    stream = BytesIO()
+    with ZipFile(stream, "w") as zipped:
+        zipped.writestr("payload.txt", CSV)
+    with pytest.raises(ValueError, match="must be a CSV"):
+        parse_bhavcopy_archive(stream.getvalue(), symbol="ABC")
+
+
+def test_downloader_stops_when_stream_exceeds_archive_limit(monkeypatch):
+    from backend.app.market_data import nse_bhavcopy_downloader as module
+
+    monkeypatch.setattr(module, "MAX_ARCHIVE_BYTES", 8)
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b"x" * 32)
+    ))
+    downloader = NSEBhavcopyDownloader(client=client)
+    with pytest.raises(ValueError, match="exceeds the size limit"):
+        downloader.fetch_day(date(2026, 12, 18), symbol="ABC")
+    client.close()
