@@ -123,3 +123,80 @@ def test_fetch_normalized_quotes_uses_real_sdk_quote_response():
     ])
     assert result[0]["bid"] == 9.9
     assert result[0]["ask"] == 10.1
+
+
+
+def test_scrip_master_download_streams_with_size_limit_and_atomic_replace(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    import httpx
+
+    class Response:
+        url = "https://lapi.kotaksecurities.com/master.csv"
+        headers = {"content-length": "6"}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def raise_for_status(self):
+            pass
+        def iter_bytes(self, chunk_size):
+            assert chunk_size == 64 * 1024
+            yield b"abc"
+            yield b"def"
+
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: Response())
+    target = tmp_path / "master.csv"
+    result = KotakNeoMarketData.download_scrip_master(
+        "https://lapi.kotaksecurities.com/master.csv", target)
+    assert result == target
+    assert target.read_bytes() == b"abcdef"
+    assert not (tmp_path / "master.csv.part").exists()
+
+
+def test_scrip_master_download_rejects_redirect_to_untrusted_host(monkeypatch, tmp_path):
+    import httpx
+
+    class Response:
+        url = "https://attacker.example/master.csv"
+        headers = {}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def raise_for_status(self):
+            pass
+        def iter_bytes(self, chunk_size):
+            yield b"bad"
+
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: Response())
+    target = tmp_path / "master.csv"
+    with pytest.raises(ValueError, match="redirect"):
+        KotakNeoMarketData.download_scrip_master(
+            "https://lapi.kotaksecurities.com/master.csv", target)
+    assert not target.exists()
+    assert not (tmp_path / "master.csv.part").exists()
+
+
+def test_scrip_master_download_rejects_oversized_stream(monkeypatch, tmp_path):
+    import httpx
+
+    class Response:
+        url = "https://lapi.kotaksecurities.com/master.csv"
+        headers = {}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def raise_for_status(self):
+            pass
+        def iter_bytes(self, chunk_size):
+            yield b"x" * (KotakNeoMarketData.MAX_SCRIP_MASTER_BYTES + 1)
+
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: Response())
+    target = tmp_path / "master.csv"
+    with pytest.raises(ValueError, match="size limit"):
+        KotakNeoMarketData.download_scrip_master(
+            "https://lapi.kotaksecurities.com/master.csv", target)
+    assert not target.exists()
+    assert not (tmp_path / "master.csv.part").exists()
