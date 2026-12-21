@@ -241,3 +241,52 @@ def test_validated_signal_is_preview_only_and_never_submits_an_order(monkeypatch
     assert scanner.status()["signals"] == 1
     assert scanner.status()["orders"] == 0
     assert broker.list_orders() == []
+
+
+
+def test_signal_only_scanner_runs_with_broker_kill_switch_active_and_never_requests_risk_context(monkeypatch):
+    quality = MarketQualityStore()
+    quality.update(MarketQualitySnapshot(
+        symbol="RELIANCE", observed_at=datetime.now(timezone.utc),
+        source="kotak_quotes", daily_move_pct=3.0, rvol=3.0,
+        bid=120.0, ask=120.1, average_turnover=1_000_000_000.0,
+    ))
+    broker = PaperBroker()
+    broker.pause_entries()
+    scanner = ContinuousPaperScanner(
+        history=CandleHistoryStore(), quality=quality, broker=broker,
+        config_provider=config,
+        risk_context_provider=lambda: (_ for _ in ()).throw(AssertionError("risk context must not be read in signal-only mode")),
+    )
+    monkeypatch.setattr(
+        scanner_module, "calculate_relative_volume",
+        lambda _candles: SimpleNamespace(rvol=3.0),
+    )
+    monkeypatch.setattr(
+        scanner_module, "scan_cash_candidate",
+        lambda *args, **kwargs: SimpleNamespace(eligible=True, score=100, rejections=()),
+    )
+    monkeypatch.setattr(
+        scanner_module, "evaluate_momentum_pullback",
+        lambda candles, **kwargs: StrategySignal(
+            symbol="RELIANCE", side=SignalSide.BUY,
+            candle_timestamp=candles[-1].timestamp.isoformat(),
+            trigger_price=120.0, invalidation_price=119.0,
+            rvol=3.0, reason="test validated setup",
+        ),
+    )
+
+    status = scanner.start_signal_only()
+    assert status["running"] is True
+    assert status["kill_switch_active"] is True
+    assert status["execution_mode"] == "SIGNAL_ONLY"
+    result = None
+    for index in range(201):
+        result = scanner.on_completed_candle(candle(index))
+
+    assert result["event"] == "SIGNAL_READY"
+    assert result["order_submitted"] is False
+    assert result["execution_enabled"] is False
+    assert broker.entries_paused is True
+    assert broker.list_orders() == []
+    assert scanner.status()["orders"] == 0

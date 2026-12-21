@@ -97,7 +97,8 @@ class ContinuousPaperScanner:
         self._lock = RLock()
         self._running = False
         self._kill_switch = True
-        self._last_processed: dict[str, datetime] = {}
+        self._signal_only = False
+        self._last_processed: dict[str, datetime] = {};
         self._last_event: dict[str, object] | None = None
         self._counts = {"candles": 0, "signals": 0, "orders": 0, "rejected": 0}
         self._started_at: str | None = None
@@ -117,9 +118,28 @@ class ContinuousPaperScanner:
             self._last_error = None
             return self.status()
 
+    def start_signal_only(self) -> dict[str, object]:
+        """Start feed-driven signal discovery without clearing any broker kill switch.
+
+        This mode never requires broker entry activation, never evaluates order
+        sizing, and never submits orders. It is suitable for live-data scanning
+        while all execution controls remain locked.
+        """
+        with self._lock:
+            if self._running:
+                raise RuntimeError("Continuous scanner is already running")
+            config = self.config_provider()
+            config.validate()
+            self._signal_only = True
+            self._running = True
+            self._started_at = datetime.now(timezone.utc).isoformat()
+            self._last_error = None
+            return self.status()
+
     def stop(self) -> dict[str, object]:
         with self._lock:
             self._running = False
+            self._signal_only = False
             return self.status()
 
     def activate_kill_switch(self) -> dict[str, object]:
@@ -142,6 +162,7 @@ class ContinuousPaperScanner:
                 "running": self._running,
                 "kill_switch_active": self._kill_switch or self.broker.entries_paused,
                 "mode": "PAPER",
+                "execution_mode": "SIGNAL_ONLY" if self._signal_only else "PAPER_PREVIEW",
                 "started_at": self._started_at,
                 "last_processed": {
                     key: value.isoformat() for key, value in self._last_processed.items()
@@ -193,7 +214,9 @@ class ContinuousPaperScanner:
         if not appended:
             return None
         with self._lock:
-            if not self._running or self._kill_switch or self.broker.entries_paused:
+            if not self._running or (
+                not self._signal_only and (self._kill_switch or self.broker.entries_paused)
+            ):
                 return None
             previous = self._last_processed.get(candle.symbol)
             if previous is not None and candle.timestamp <= previous:
@@ -243,6 +266,19 @@ class ContinuousPaperScanner:
                     self._last_event = {"event": "NO_SIGNAL", "symbol": candle.symbol}
                     return self._last_event
                 self._counts["signals"] += 1
+                if self._signal_only:
+                    self._last_event = {
+                        "event": "SIGNAL_READY",
+                        "symbol": signal.symbol,
+                        "side": signal.side.value,
+                        "candle_timestamp": signal.candle_timestamp,
+                        "entry": signal.trigger_price,
+                        "stop": signal.invalidation_price,
+                        "order_submitted": False,
+                        "execution_enabled": False,
+                        "reason": "Validated market signal only; broker kill switch remains active and no order sizing or submission was attempted",
+                    }
+                    return self._last_event
                 config = self.config_provider()
                 config.validate()
                 direction = TradeDirection.LONG if signal.side is SignalSide.BUY else TradeDirection.SHORT
