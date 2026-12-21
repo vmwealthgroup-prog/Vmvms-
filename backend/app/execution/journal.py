@@ -224,6 +224,42 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
             if updated.rowcount != 1:
                 raise ValueError("Paper order changed during fill; reload before retrying")
 
+    def update_order_status(self, order: object, expected_status: object) -> None:
+        """Persist a non-fill lifecycle transition using compare-and-set."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute(
+                """
+                SELECT symbol, side, quantity, filled_quantity, status,
+                       average_fill_price
+                FROM paper_orders WHERE order_id = ?
+                """,
+                (order.order_id,),
+            ).fetchone()
+            if current is None:
+                raise ValueError("Cannot update an order missing from durable storage")
+            if (
+                current[0] != order.symbol
+                or current[1] != order.side.value
+                or current[2] != order.quantity
+                or current[3] != order.filled_quantity
+                or current[4] != expected_status.value
+                or current[5] != order.average_fill_price
+            ):
+                raise ValueError("Stale paper order lifecycle update; reload before retrying")
+            updated = connection.execute(
+                """
+                UPDATE paper_orders SET status = ?
+                WHERE order_id = ? AND status = ? AND filled_quantity = ?
+                """,
+                (
+                    order.status.value, order.order_id,
+                    expected_status.value, order.filled_quantity,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("Paper order changed during lifecycle update")
+
     def load_orders(self) -> list[object]:
         from backend.app.execution.models import OrderStatus
         from backend.app.execution.paper_broker import PaperOrder
