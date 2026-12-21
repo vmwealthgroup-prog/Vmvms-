@@ -1,0 +1,73 @@
+import sqlite3
+
+import pytest
+
+from backend.app.execution.journal import SQLitePaperOrderStore
+from backend.app.execution.paper_portfolio import PaperPortfolio
+from backend.app.execution.protocol import OrderSide
+from backend.app.execution.reconciliation import reconcile_paper_state
+
+
+def test_reconciliation_accepts_consistent_pending_partial_and_filled_orders(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    pending = portfolio.submit("INFY", OrderSide.BUY, 5)
+    partial = portfolio.submit("TCS", OrderSide.SELL, 4)
+    portfolio.fill_order(partial.order_id, 100.0, quantity=2)
+    report = reconcile_paper_state(store.load_orders(), store.load_fills())
+
+    assert report.healthy
+    assert report.checked_orders == 2
+    assert report.checked_fills == 1
+    assert pending.status == "PENDING"
+
+
+def test_portfolio_fails_closed_when_journal_fill_is_missing(tmp_path):
+    database = tmp_path / "paper.sqlite3"
+    store = SQLitePaperOrderStore(database)
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=2)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute("DELETE FROM execution_fills")
+
+    with pytest.raises(RuntimeError, match="reconciliation failed"):
+        PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+
+
+def test_portfolio_fails_closed_when_order_status_disagrees_with_fills(tmp_path):
+    database = tmp_path / "paper.sqlite3"
+    store = SQLitePaperOrderStore(database)
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=2)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE paper_orders SET status = 'FILLED' WHERE order_id = ?",
+            (order.order_id,),
+        )
+
+    with pytest.raises(RuntimeError, match="order_status_mismatch"):
+        PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+
+
+def test_reconciliation_detects_fill_identity_mismatch(tmp_path):
+    database = tmp_path / "paper.sqlite3"
+    store = SQLitePaperOrderStore(database)
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=2)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE execution_fills SET symbol = 'WRONG' WHERE order_id = ?",
+            (order.order_id,),
+        )
+
+    report = reconcile_paper_state(
+        store.load_orders(), store.load_fills()
+    )
+    assert not report.healthy
+    assert "fill_identity_mismatch" in {issue.code for issue in report.issues}
