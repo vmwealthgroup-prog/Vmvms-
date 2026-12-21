@@ -84,3 +84,28 @@ def test_option_scanner_rejects_conflicting_option_right():
             option_spread_pct=.1, option_average_turnover=10_000_000,
             right=OptionRight.PE,
         )
+
+
+
+@pytest.mark.parametrize("config", [
+    ScannerConfig(min_price=float("nan")),
+    ScannerConfig(max_price=float("inf")),
+    ScannerConfig(min_price=0),
+    ScannerConfig(min_price=200, max_price=100),
+    ScannerConfig(preferred_rvol=1, min_rvol=2),
+    ScannerConfig(preferred_spread_pct=.6, max_spread_pct=.5),
+    ScannerConfig(minimum_score=101),
+    ScannerConfig(minimum_score=True),
+])
+def test_cash_scanner_rejects_invalid_configuration(config):
+    with pytest.raises(ValueError):
+        scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
+                            rvol=3, spread_pct=.1, average_turnover=10_000_000,
+                            config=config)
+
+
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), "3"])
+def test_cash_scanner_rejects_invalid_quality_values(value):
+    with pytest.raises(ValueError):
+        scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
+                            rvol=value, spread_pct=.1, average_turnover=10_000_000)
