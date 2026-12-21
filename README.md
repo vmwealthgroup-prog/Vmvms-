@@ -41,6 +41,7 @@ Status: `http://127.0.0.1:8000/api/status`
 - `GET /api/status`
 - `POST /api/market-data/validate`
 - `GET /api/paper/orders`
+- `GET /api/paper/portfolio` (read-only positions and P&L rebuilt from durable simulated fills)
 - `POST /api/paper/pause`
 
 The direct `POST /api/paper/orders` endpoint is intentionally blocked with HTTP 403 because it bypasses the risk evaluator. The `POST /api/paper/resume` endpoint is intentionally blocked with HTTP 409 until authenticated human approval is implemented. The service starts with paper entries paused when the global kill switch is enabled. These restrictions prevent an unauthenticated API caller from bypassing the default safety state. The internal replay-to-paper module still creates pending orders only when its risk context explicitly permits them and the broker is unpaused.
