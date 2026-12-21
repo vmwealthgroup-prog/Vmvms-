@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     max_consecutive_losses: int = Field(default=2, ge=1)
     max_open_positions: int = Field(default=2, ge=1)
     min_reward_risk: float = Field(default=2.0, ge=1)
+    paper_database_path: str = "data/vmvms-paper.sqlite3"
 
     @model_validator(mode="after")
     def enforce_paper_only(self):
