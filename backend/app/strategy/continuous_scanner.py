@@ -140,7 +140,23 @@ class ContinuousPaperScanner:
 
     def on_completed_candle(self, candle: Candle) -> dict[str, object] | None:
         """Append one real completed candle and evaluate it at most once."""
-        appended = self.history.append(candle)
+        try:
+            appended = self.history.append(candle)
+        except (TypeError, ValueError):
+            # A malformed, conflicting or out-of-order bar must not terminate
+            # the upstream market-data task.
+            with self._lock:
+                self._last_error = "Completed candle rejected by history validation"
+                self._last_event = {
+                    "event": "CANDLE_REJECTED",
+                    "symbol": getattr(candle, "symbol", None),
+                    "reason": self._last_error,
+                }
+            return self._last_event
+        # Historical warm-up and live feed can overlap at the boundary.
+        # Never evaluate a bar that was already present in the shared history.
+        if not appended:
+            return None
         with self._lock:
             if not self._running or self._kill_switch or self.broker.entries_paused:
                 return None
