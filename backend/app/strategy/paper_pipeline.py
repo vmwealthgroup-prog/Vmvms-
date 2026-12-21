@@ -1,6 +1,7 @@
 """Fail-closed replay-to-paper orchestration; no live execution or fills."""
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from math import isfinite
 
 from backend.app.execution.paper_broker import OrderSide, PaperBroker
 from backend.app.market_data.models import Candle
@@ -41,14 +42,28 @@ def run_paper_replay(
     lot_size must come from the current contract master. No underlying-to-premium
     conversion is performed. A pending order is not a fill or open position.
     """
-    if not candles:
-        raise ValueError("Paper replay requires candles")
-    if start_of_day_equity <= 0:
-        raise ValueError("start_of_day_equity must be positive")
+    if not isinstance(candles, Sequence) or isinstance(candles, (str, bytes)) or not candles:
+        raise ValueError("Paper replay requires a non-empty candle sequence")
+    if not isinstance(broker, PaperBroker):
+        raise ValueError("broker must be a PaperBroker instance")
+    if not isinstance(rvol_by_timestamp, Mapping):
+        raise ValueError("rvol_by_timestamp must be a mapping")
+    if isinstance(start_of_day_equity, bool) or not isinstance(start_of_day_equity, (int, float)) or not isfinite(start_of_day_equity) or start_of_day_equity <= 0:
+        raise ValueError("start_of_day_equity must be finite and positive")
+    if isinstance(reward_risk_multiple, bool) or not isinstance(reward_risk_multiple, (int, float)) or not isfinite(reward_risk_multiple) or reward_risk_multiple <= 0:
+        raise ValueError("reward_risk_multiple must be finite and positive")
+    if not isinstance(risk_config, RiskConfig):
+        raise ValueError("risk_config must be a RiskConfig instance")
     if reward_risk_multiple < risk_config.minimum_reward_risk:
         raise ValueError("Reward/risk multiple is below configured minimum")
-    if lot_size < 1:
-        raise ValueError("lot_size must be positive")
+    if isinstance(estimated_cost_per_unit, bool) or not isinstance(estimated_cost_per_unit, (int, float)) or not isfinite(estimated_cost_per_unit) or estimated_cost_per_unit < 0:
+        raise ValueError("estimated_cost_per_unit must be finite and non-negative")
+    if isinstance(lot_size, bool) or not isinstance(lot_size, int) or lot_size < 1:
+        raise ValueError("lot_size must be a positive integer")
+    if isinstance(minimum_rvol, bool) or not isinstance(minimum_rvol, (int, float)) or not isfinite(minimum_rvol) or minimum_rvol <= 0:
+        raise ValueError("minimum_rvol must be finite and positive")
+    if risk_context is not None and not isinstance(risk_context, RiskContext):
+        raise ValueError("risk_context must be a RiskContext instance")
     context = risk_context or RiskContext(
         start_of_day_equity=start_of_day_equity, kill_switch_active=True
     )
