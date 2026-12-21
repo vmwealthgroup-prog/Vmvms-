@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -121,4 +122,27 @@ def test_option_resolver_rejects_non_finite_or_non_positive_spot(spot_price):
             parse_instrument_rows(rows()), underlying="NIFTY",
             spot_price=spot_price, right=OptionRight.CE,
             as_of=date(2026, 12, 20),
+        )
+
+
+
+@pytest.mark.parametrize("changes", [
+    {"strike": float("nan")},
+    {"strike": 0},
+    {"tick_size": float("inf")},
+    {"tick_size": "0.05"},
+    {"lot_size": 65.0},
+    {"lot_size": 0},
+])
+def test_option_resolver_rejects_invalid_direct_instrument_objects(changes):
+    valid = next(
+        item for item in parse_instrument_rows(rows())
+        if item.kind is InstrumentKind.INDEX_OPTION
+        and item.option_right is OptionRight.CE
+    )
+    invalid = replace(valid, **changes)
+    with pytest.raises(ValueError, match="Invalid option contract"):
+        resolve_index_option(
+            [invalid], underlying="NIFTY", spot_price=27050,
+            right=OptionRight.CE, as_of=date(2026, 12, 20),
         )
