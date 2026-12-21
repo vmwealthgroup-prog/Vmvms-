@@ -112,3 +112,21 @@ def test_durable_order_store_rejects_duplicate_order_id_without_overwrite(tmp_pa
 
     restored = SQLitePaperOrderStore(tmp_path / "paper.sqlite3").load_orders()
     assert restored == [original]
+
+
+def test_stale_broker_cannot_fill_after_another_instance_cancels(tmp_path):
+    database = tmp_path / "paper-race.sqlite3"
+    first = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    order = first.submit("INFY", OrderSide.BUY, 5)
+    stale_instance = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+
+    first.cancel_order(order.order_id)
+
+    with pytest.raises(ValueError, match="Stale or inconsistent"):
+        stale_instance.fill_order(order.order_id, 1500)
+
+    recovered = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    restored = recovered.list_orders()[0]
+    assert restored.status == "CANCELLED"
+    assert restored.filled_quantity == 0
+    assert recovered.get_position("INFY").signed_quantity == 0
