@@ -18,6 +18,7 @@ from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 from backend.app.market_data.volume_baseline import calculate_relative_volume
 from backend.app.market_data.nse_bhavcopy import average_actual_turnover
 from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
+from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -40,6 +41,7 @@ kotak_sfeed = KotakSFeedManager(
     lambda: kotak_sessions.client, on_candle=market_candle_store.append
 )
 kotak_catalog = KotakInstrumentCatalog()
+nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
 
 
 @app.on_event("shutdown")
@@ -390,18 +392,28 @@ def fetch_nse_actual_turnover(payload: NSETurnoverInput, request: Request):
     require_local_request(request)
     if payload.to_date < payload.from_date:
         raise HTTPException(status_code=422, detail="to_date must be on or after from_date.")
-    downloader = NSEBhavcopyDownloader()
+    rows = nse_turnover_cache.get(
+        payload.symbol, payload.series, payload.from_date, payload.to_date
+    )
+    cache_hit = rows is not None
+    downloader = None
     try:
-        rows = downloader.fetch_range(
-            payload.from_date, payload.to_date,
-            symbol=payload.symbol, series=payload.series,
-        )
+        if rows is None:
+            downloader = NSEBhavcopyDownloader()
+            rows = tuple(downloader.fetch_range(
+                payload.from_date, payload.to_date,
+                symbol=payload.symbol, series=payload.series,
+            ))
+            nse_turnover_cache.put(
+                payload.symbol, payload.series, payload.from_date, payload.to_date, rows
+            )
         average = average_actual_turnover(rows, minimum_sessions=payload.minimum_sessions)
         return {
             "source": "nse_cm_udiff_bhavcopy",
             "symbol": payload.symbol.strip().upper(),
             "series": payload.series.strip().upper(),
             "count": len(rows),
+            "cache_hit": cache_hit,
             "minimum_sessions": payload.minimum_sessions,
             "average_turnover": average,
             "average_available": average is not None,
@@ -426,7 +438,8 @@ def fetch_nse_actual_turnover(payload: NSETurnoverInput, request: Request):
     except Exception as exc:
         raise HTTPException(status_code=502, detail="NSE bhavcopy retrieval failed or was rate-limited. Retry later.") from exc
     finally:
-        downloader.close()
+        if downloader is not None:
+            downloader.close()
 
 
 @app.post("/api/kotak/feed/start")
