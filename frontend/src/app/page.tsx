@@ -29,6 +29,9 @@ type Quote = {
   symbol: string; last_price?: number; ltp?: number; close?: number;
   change?: number; change_percent?: number; volume?: number;
 };
+type MarketTick = {
+  symbol: string; timestamp: string; ltp: number; cumulative_volume: number;
+};
 type CandleSymbol = { symbol: string; candles: number; warm: boolean; latest_candle_at?: string | null };
 type Portfolio = {
   positions?: { symbol: string; side: string; quantity: number; average_price: number; mark_price?: number | null; unrealized_pnl?: number }[];
@@ -101,6 +104,8 @@ export default function DashboardPage() {
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [liveTicks, setLiveTicks] = useState<Record<string, MarketTick>>({});
+  const [tickStreamState, setTickStreamState] = useState<"disconnected" | "connecting" | "streaming" | "error">("disconnected");
   const [activeTable, setActiveTable] = useState<"positions" | "orders">("positions");
 
   const [instrumentType, setInstrumentType] = useState<"STOCK" | "INDEX" | "INDEX_OPTIONS">("INDEX");
@@ -142,6 +147,43 @@ export default function DashboardPage() {
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  useEffect(() => {
+    if (!feed?.connected) {
+      setTickStreamState("disconnected");
+      return;
+    }
+    let active = true;
+    let socket: WebSocket | null = null;
+    let retryTimer: number | undefined;
+    const connect = () => {
+      if (!active) return;
+      setTickStreamState("connecting");
+      const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${scheme}//${window.location.hostname}:8000/ws/market-ticks`);
+      socket.onopen = () => { if (active) setTickStreamState("streaming"); };
+      socket.onmessage = event => {
+        if (!active) return;
+        try {
+          const tick = JSON.parse(event.data) as MarketTick;
+          if (!tick.symbol || !Number.isFinite(tick.ltp)) return;
+          setLiveTicks(current => ({ ...current, [tick.symbol]: tick }));
+        } catch { /* Ignore malformed frames without interrupting the stream. */ }
+      };
+      socket.onerror = () => { if (active) setTickStreamState("error"); };
+      socket.onclose = () => {
+        if (!active) return;
+        setTickStreamState("connecting");
+        retryTimer = window.setTimeout(connect, 1000);
+      };
+    };
+    connect();
+    return () => {
+      active = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      socket?.close();
+    };
+  }, [feed?.connected]);
 
   useEffect(() => {
     let active = true;
@@ -302,7 +344,7 @@ export default function DashboardPage() {
     <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 lg:px-7">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-orange-300">Market operations</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-white">Trading workstation</h1><p className="mt-1 text-[11px] text-slate-500">Connect market data, select instruments, monitor candle quality and review paper execution.</p></div>
-        <div className="text-right text-[10px] text-slate-500">Last status refresh <span className="ml-1 text-slate-300">{time(lastRefresh)}</span><div className="mt-1">Automatic refresh every 5 seconds</div></div>
+        <div className="text-right text-[10px] text-slate-500">Last status refresh <span className="ml-1 text-slate-300">{time(lastRefresh)}</span><div className="mt-1">Status refresh every 5 seconds · tick tape uses WebSocket push</div></div>
       </div>
 
       {toast && <div className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-[11px] ${toast.kind === "error" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : toast.kind === "success" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-slate-600 bg-slate-800 text-slate-200"}`}><span className="flex items-center gap-2">{toast.kind === "error" ? <AlertTriangle size={14}/> : <Check size={14}/>}{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>}
@@ -345,6 +387,11 @@ export default function DashboardPage() {
               <button disabled={!kotakConnected || !selectedCount || busy !== ""} onClick={() => void loadQuotes()} className="flex items-center gap-2 rounded-lg border border-[#315047] px-3 py-2.5 text-[10px] text-emerald-200 disabled:opacity-40">{busy === "quotes" ? "Fetching…" : <><BarChart3 size={13}/> Fetch quote snapshot</>}</button>
               <button disabled={!kotakConnected || !selectedCount || busy !== ""} onClick={() => void startFeed()} className="flex items-center gap-2 rounded-lg bg-emerald-500 px-3 py-2.5 text-[10px] font-semibold text-[#06130f] disabled:opacity-40">{busy === "feed-start" ? "Starting…" : <><Wifi size={13}/> Start read-only feed</>}</button>
               <button disabled={busy !== "" || !feed?.connected} onClick={() => void stopFeed()} className="flex items-center gap-2 rounded-lg border border-rose-500/25 px-3 py-2.5 text-[10px] text-rose-300 disabled:opacity-40">{busy === "feed-stop" ? "Stopping…" : <><WifiOff size={13}/> Stop feed</>}</button>
+            </div>
+            <div className="mt-3 overflow-x-auto rounded-lg border border-[#203632]">
+              <div className="flex items-center justify-between border-b border-[#203632] px-3 py-2"><span className="text-[10px] font-medium text-slate-300">Tick-by-tick live tape</span><StatusPill good={tickStreamState === "streaming"}>{tickStreamState === "streaming" ? "LIVE PUSH" : tickStreamState.toUpperCase()}</StatusPill></div>
+              <table className="w-full min-w-[520px] text-left text-[10px]"><thead className="text-slate-500"><tr><th className="px-3 py-2">Instrument</th><th className="px-3 py-2">Live LTP</th><th className="px-3 py-2">Cumulative volume</th><th className="px-3 py-2">Tick time</th></tr></thead><tbody>{Object.values(liveTicks).sort((a, b) => a.symbol.localeCompare(b.symbol)).map(tick => <tr key={tick.symbol} className="border-t border-[#1a2c29]"><td className="px-3 py-2 text-slate-200">{tick.symbol}</td><td className="px-3 py-2 font-semibold tabular-nums text-emerald-300">{money(tick.ltp)}</td><td className="px-3 py-2 tabular-nums">{tick.cumulative_volume.toLocaleString("en-IN")}</td><td className="px-3 py-2 text-slate-400">{time(tick.timestamp)}</td></tr>)}</tbody></table>
+              {Object.keys(liveTicks).length === 0 && <p className="px-3 py-3 text-[10px] text-slate-600">Waiting for the next validated Kotak tick. This panel updates from the WebSocket stream, not the 5-second status refresh.</p>}
             </div>
             {quotes.length > 0 && <div className="overflow-x-auto rounded-lg border border-[#203632]"><div className="border-b border-[#203632] px-3 py-2 text-[10px] font-medium text-slate-300">Latest read-only quote snapshot</div><table className="w-full text-left text-[10px]"><thead className="text-slate-500"><tr><th className="px-3 py-2">Instrument</th><th className="px-3 py-2">LTP</th><th className="px-3 py-2">Change</th><th className="px-3 py-2">Volume</th></tr></thead><tbody>{quotes.map((quote, index) => <tr key={quote.symbol + index} className="border-t border-[#1a2c29]"><td className="px-3 py-2 text-slate-200">{quote.symbol}</td><td className="px-3 py-2 tabular-nums">{money(quote.last_price ?? quote.ltp ?? quote.close)}</td><td className="px-3 py-2">{typeof quote.change_percent === "number" ? `${quote.change_percent.toFixed(2)}%` : "—"}</td><td className="px-3 py-2">{quote.volume?.toLocaleString("en-IN") ?? "—"}</td></tr>)}</tbody></table></div>}
           </div>
