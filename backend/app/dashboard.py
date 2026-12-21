@@ -60,6 +60,8 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <div class="status" id="scanStatus">Scanner: not run</div>
 <div id="scanResults" class="status">Run a scan after loading history and refreshing market quality for your stock universe.</div>
 <div class="status" id="scanSelection">Selected stocks: none</div>
+<div class="status"><strong>BUY Signals</strong><div id="buySignals">No active BUY signals.</div></div>
+<div class="status"><strong>SELL Signals</strong><div id="sellSignals">No active SELL signals.</div></div>
 </div>
 <div class="card">
 <h2>5. Strategy & Risk Management</h2>
@@ -212,6 +214,35 @@ function renderScanSelection(){
  const selected=scanCandidates.filter(x=>selectedScanKeys.has(x.key));
  $("scanSelection").textContent="Selected stocks ("+selected.length+"): "+(selected.map(x=>x.symbol).join(", ")||"none");
 }
+function renderSignalTable(root,items){
+ root.innerHTML="";
+ if(!items.length){root.textContent="No active signals.";return;}
+ const table=document.createElement("table");table.style.width="100%";table.style.borderCollapse="collapse";
+ const head=document.createElement("tr");
+ ["Stock","Trigger","Invalidation","RVOL","Candle time","Expires"].forEach(label=>{const th=document.createElement("th");th.textContent=label;th.style.textAlign="left";th.style.padding="8px 4px";head.appendChild(th);});
+ table.appendChild(head);
+ items.forEach(item=>{
+  const row=document.createElement("tr");
+  const values=[item.symbol,Number(item.trigger_price).toFixed(2),Number(item.invalidation_price).toFixed(2),Number(item.rvol).toFixed(2),item.candle_timestamp,item.expires_at];
+  values.forEach(value=>{const td=document.createElement("td");td.textContent=String(value??"—");td.style.padding="8px 4px";row.appendChild(td);});
+  row.title=item.reason||"Validated completed 5-minute signal";
+  table.appendChild(row);
+ });
+ root.appendChild(table);
+}
+async function refreshSignalLists(){
+ try{
+  const response=await fetch("/api/strategy/signals");
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||"Unable to load signal lists");
+  const active=(data.signals||[]).filter(item=>item.status==="ACTIVE");
+  renderSignalTable($("buySignals"),active.filter(item=>item.side==="BUY"));
+  renderSignalTable($("sellSignals"),active.filter(item=>item.side==="SELL"));
+ }catch(error){
+  $("buySignals").textContent="Signal list unavailable: "+error.message;
+  $("sellSignals").textContent="Signal list unavailable: "+error.message;
+ }
+}
 function renderScanResults(){
  const root=$("scanResults");root.innerHTML="";
  if(!scanCandidates.length){root.textContent="No stocks passed the scan. Check history warm-up and refresh live market quality.";renderScanSelection();return;}
@@ -232,6 +263,7 @@ $("runStockScan").onclick=async()=>{
  $("scanStatus").textContent="Scanner: checking eligible NSE stocks…";
  try{const data=await post("/api/strategy/scan");scanCandidates=data.candidates||[];selectedScanKeys.clear();renderScanResults();
  $("scanStatus").textContent="Scan complete · "+data.passed_count+" passed · "+data.data_ready_count+" data-ready · "+data.not_ready_count+" awaiting history/quality · "+data.unmapped_fno_count+" F&O stocks without unique cash token · "+data.universe_size+" active F&O stocks";
+  await refreshSignalLists();
  }catch(e){scanCandidates=[];selectedScanKeys.clear();renderScanResults();$("scanStatus").textContent="Scanner: "+e.message;}
 };
 $("selectAllScan").onclick=()=>{scanCandidates.forEach(x=>selectedScanKeys.add(x.key));renderScanResults();};
@@ -342,5 +374,5 @@ $("saveRisk").onclick=async()=>{
  }catch(e){setRiskStatus(e.message);}
 };
 async function refresh(){try{const s=await (await fetch("/api/kotak/status")).json();show(s.connected?"Connected — market-data session ready":s.login_pending?"Login step completed — MPIN validation required":"Not connected",s.connected);await refreshFeed();}catch(e){}}
-loadRiskConfig();refresh();
+loadRiskConfig();refresh();refreshSignalLists();
 </script></body></html>"""
