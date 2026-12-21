@@ -78,6 +78,29 @@ class PaperBroker:
         self._orders[order.order_id] = order
         return order
 
+    def submit_exit(
+        self, symbol: str, side: OrderSide, quantity: int,
+        limit_price: float | None = None,
+    ) -> PaperOrder:
+        """Submit a reduce-only-intended paper exit even while entries are paused.
+
+        The PaperPortfolio validates that this order reduces an existing
+        position. This method remains paper-only and has no venue connection.
+        """
+        if not symbol.strip() or not isinstance(side, OrderSide):
+            raise ValueError("Valid symbol and order side are required")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError("Quantity must be a positive integer")
+        if limit_price is not None and (
+            not isfinite(limit_price) or limit_price <= 0
+        ):
+            raise ValueError("Limit price must be finite and positive")
+        order = PaperOrder(str(uuid4()), symbol, side, quantity, limit_price)
+        if self.order_store is not None:
+            self.order_store.save_order(order)
+        self._orders[order.order_id] = order
+        return order
+
     def fill_order(
         self, order_id: str, fill_price: float, quantity: int | None = None,
     ) -> ExecutionFill:
