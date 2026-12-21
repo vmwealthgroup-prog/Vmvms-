@@ -71,12 +71,14 @@ class PositionBook:
 
     def __init__(self) -> None:
         self._positions: dict[tuple[ExecutionMode, str], dict[str, float | int | None]] = {}
-        self._processed_fills: set[str] = set()
+        self._processed_fills: dict[str, ExecutionFill] = {}
 
     def apply_fill(self, fill: ExecutionFill) -> Position:
         if not fill.fill_id.strip() or not fill.order_id.strip() or not fill.symbol.strip():
             raise ValueError("Fill ID, order ID and symbol are required")
         if fill.fill_id in self._processed_fills:
+            if self._processed_fills[fill.fill_id] != fill:
+                raise ValueError("Fill ID was already processed with different details")
             return self.get(fill.symbol, fill.execution_mode)
         if not isinstance(fill.side, OrderSide):
             raise ValueError("Unsupported fill side")
@@ -125,7 +127,7 @@ class PositionBook:
             "mark_price": current["mark_price"],
             "multiplier": fill.multiplier,
         }
-        self._processed_fills.add(fill.fill_id)
+        self._processed_fills[fill.fill_id] = fill
         return self.get(fill.symbol, fill.execution_mode)
 
     def mark(self, symbol: str, price: float, execution_mode: ExecutionMode = ExecutionMode.PAPER) -> Position:
