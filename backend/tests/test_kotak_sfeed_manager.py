@@ -99,6 +99,25 @@ def test_manager_subscribes_only_validated_instruments_and_emits_completed_bar()
     asyncio.run(scenario())
 
 
+
+def test_manager_accepts_full_fno_cash_universe_above_old_50_symbol_cap():
+    async def scenario():
+        selected = [equity(str(10000 + index)) for index in range(125)]
+        ws = FakeWs([])
+        client = FakeClient(ws)
+        manager = KotakSFeedManager(
+            lambda: client,
+            sdk_types_factory=lambda: (FakeScrip, lambda segment, token: (segment, token)),
+        )
+        await manager.start(selected)
+        await manager.wait()
+        assert len(ws.tokens) == 125
+        assert client.kwargs["max_subscriptions"] == 3000
+        assert manager.status()["subscribed_instruments"] == 125
+    asyncio.run(scenario())
+
+
+
 def test_manager_requires_authenticated_client():
     async def scenario():
         manager = KotakSFeedManager(lambda: None)
