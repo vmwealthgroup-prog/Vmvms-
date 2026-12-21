@@ -123,3 +123,31 @@ def test_portfolio_exit_api_is_reduce_only():
         portfolio.submit_exit("RELIANCE", OrderSide.BUY, 1)
     with pytest.raises(ValueError, match="exceed"):
         portfolio.submit_exit("RELIANCE", OrderSide.SELL, 5)
+
+
+def test_protective_plan_survives_restart_and_exit_is_not_repeated(tmp_path):
+    from backend.app.execution.journal import SQLitePaperOrderStore
+
+    database = tmp_path / "paper-protection.sqlite3"
+    first = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    entry = first.submit("RELIANCE", OrderSide.BUY, 4, limit_price=100)
+    first.fill_order(entry.order_id, 100)
+    first_manager = PaperProtectiveExitManager(first)
+    first_manager.register(entry.order_id, stop_price=95, target_price=110)
+
+    recovered = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    recovered_manager = PaperProtectiveExitManager(recovered)
+    events = recovered_manager.process_completed_candle(
+        bar(open_price=109, high=111, low=101, close=110)
+    )
+    assert len(events) == 1
+    assert events[0]["reason"] == "TARGET"
+    assert recovered.get_position("RELIANCE").signed_quantity == 0
+    assert recovered.snapshot().realized_pnl == 40
+
+    restarted_again = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    restarted_manager = PaperProtectiveExitManager(restarted_again)
+    assert restarted_manager.process_completed_candle(
+        bar(open_price=109, high=111, low=101, close=110)
+    ) == []
+    assert restarted_again.snapshot().realized_pnl == 40
