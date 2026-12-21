@@ -112,6 +112,8 @@ class StrategyConfigInput(BaseModel):
     trailing_stop_enabled: bool = True
     trading_start: str = Field(default="09:30", pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
     trading_end: str = Field(default="15:00", pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
+    start_of_day_equity_rupees: float = Field(default=0, ge=0, le=1000000000)
+    risk_per_trade_pct: float = Field(default=0.25, gt=0, le=5)
     max_daily_loss_rupees: float = Field(default=1000, gt=0, le=100000000)
     max_open_positions: int = Field(default=2, ge=1, le=20)
     execution_destination: Literal["PAPER", "BROKER"] = "PAPER"
@@ -121,6 +123,8 @@ class StrategyConfigInput(BaseModel):
     def paper_only_until_scanner_release(self):
         if self.trading_start >= self.trading_end:
             raise ValueError("trading_start must be earlier than trading_end")
+        if self.start_of_day_equity_rupees > 0 and self.max_daily_loss_rupees > self.start_of_day_equity_rupees * 0.05:
+            raise ValueError("max_daily_loss_rupees cannot exceed 5% of start-of-day paper equity")
         if self.auto_trade_enabled:
             raise ValueError("Auto Trade activation is unavailable until continuous scanner and paper orchestration are released")
         return self
