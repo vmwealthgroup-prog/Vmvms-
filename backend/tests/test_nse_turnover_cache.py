@@ -4,8 +4,8 @@ from backend.app.market_data.nse_bhavcopy import NSEEquityTurnover
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
 
 
-def row(day):
-    return NSEEquityTurnover("ABC", "EQ", day, 100, 1000.0)
+def row(day, symbol="ABC"):
+    return NSEEquityTurnover(symbol, "EQ", day, 100, 1000.0)
 
 
 def test_cache_normalizes_key_and_returns_immutable_rows():
@@ -21,10 +21,10 @@ def test_cache_evicts_least_recently_used_entry_at_capacity():
     cache = NSETurnoverCache(max_entries=2)
     start = date(2026, 12, 1)
     end = date(2026, 12, 2)
-    cache.put("A", "EQ", start, end, [row(start)])
-    cache.put("B", "EQ", start, end, [row(start)])
+    cache.put("A", "EQ", start, end, [row(start, "A")])
+    cache.put("B", "EQ", start, end, [row(start, "B")])
     assert cache.get("A", "EQ", start, end) is not None
-    cache.put("C", "EQ", start, end, [row(start)])
+    cache.put("C", "EQ", start, end, [row(start, "C")])
     assert cache.get("B", "EQ", start, end) is None
     assert cache.get("A", "EQ", start, end) is not None
     assert len(cache) == 2
