@@ -161,9 +161,18 @@ class PositionBook:
         return [p for p in positions if p.signed_quantity != 0 and (execution_mode is None or p.execution_mode is execution_mode)]
 
     def snapshot(self, execution_mode: ExecutionMode | None = None) -> PortfolioSnapshot:
-        positions = tuple(self.list_positions(execution_mode))
+        # Realized P&L must survive a position becoming flat. list_positions()
+        # intentionally omits flat positions, so calculate P&L from every
+        # ledger entry while exposing only currently open positions.
+        keys = sorted(self._positions, key=lambda item: (item[0].value, item[1]))
+        ledger = [
+            self.get(symbol, mode)
+            for mode, symbol in keys
+            if execution_mode is None or mode is execution_mode
+        ]
+        positions = tuple(p for p in ledger if p.signed_quantity != 0)
         return PortfolioSnapshot(
             positions=positions,
-            realized_pnl=sum(p.realized_pnl for p in positions),
-            unrealized_pnl=sum(p.unrealized_pnl for p in positions),
+            realized_pnl=sum(p.realized_pnl for p in ledger),
+            unrealized_pnl=sum(p.unrealized_pnl for p in ledger),
         )
