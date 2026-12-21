@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from backend.app.execution.journal import SQLitePaperOrderStore
+from backend.app.execution.models import OrderStatus
 from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.protocol import OrderSide
 from backend.app.execution.reconciliation import reconcile_paper_state
@@ -140,3 +141,35 @@ def test_reconciliation_rejects_unknown_order_status(tmp_path):
 
     assert not report.healthy
     assert "invalid_order" in {issue.code for issue in report.issues}
+
+
+
+def test_reconciliation_accepts_cancelled_order_with_partial_fills(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=2)
+    persisted_order = store.load_orders()[0]
+
+    report = reconcile_paper_state(
+        [replace(persisted_order, status=OrderStatus.CANCELLED)],
+        store.load_fills(),
+    )
+
+    assert report.healthy
+
+
+def test_reconciliation_rejects_terminal_order_marked_cancelled_when_fully_filled(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=5)
+    persisted_order = store.load_orders()[0]
+
+    report = reconcile_paper_state(
+        [replace(persisted_order, status=OrderStatus.CANCELLED)],
+        store.load_fills(),
+    )
+
+    assert not report.healthy
+    assert "order_status_mismatch" in {issue.code for issue in report.issues}
