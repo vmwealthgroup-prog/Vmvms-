@@ -366,11 +366,17 @@ $("warmHistoryBatch").onclick=async()=>{
   const from_date=$("historyFrom").value,to_date=$("historyTo").value;
   if(!from_date||!to_date||to_date<from_date)throw new Error("Select a valid history date range.");
   if((new Date(to_date+"T00:00:00")-new Date(from_date+"T00:00:00"))/86400000>30)throw new Error("History range cannot exceed 30 calendar days.");
-  $("historyBatchStatus").textContent="Batch history: processing "+selectedKeys.length+" stocks sequentially…";
-  const result=await post("/api/kotak/history/5m/batch",{keys:[...selectedKeys],from_date,to_date});
-  const counts=result.results.reduce((acc,item)=>{acc[item.status]=(acc[item.status]||0)+1;return acc;},{});
-  $("historyBatchStatus").textContent="Batch history: "+result.ready+" warm · "+(counts.insufficient_history||0)+" insufficient · "+(counts.no_data||0)+" no data · "+(counts.failed||0)+" failed · "+(counts.skipped_existing_history||0)+" already loaded.";
-  const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";detail.textContent=result.results.map(item=>item.symbol+": "+item.status+" ("+item.total_candles+" candles)").join("\n");
+  const allResults=[];
+  const chunks=Math.ceil(selectedKeys.length/50);
+  for(let i=0;i<selectedKeys.length;i+=50){
+   const batch=selectedKeys.slice(i,i+50);
+   $("historyBatchStatus").textContent="Batch history: processing batch "+(Math.floor(i/50)+1)+" of "+chunks+" ("+batch.length+" stocks)…";
+   const result=await post("/api/kotak/history/5m/batch",{keys:batch,from_date,to_date});
+   allResults.push(...result.results);
+  }
+  const counts=allResults.reduce((acc,item)=>{acc[item.status]=(acc[item.status]||0)+1;return acc;},{});
+  $("historyBatchStatus").textContent="Batch history: "+allResults.length+" stocks · "+(counts.ready||0)+" warm · "+(counts.insufficient_history||0)+" insufficient · "+(counts.no_data||0)+" no data · "+(counts.failed||0)+" failed · "+(counts.skipped_existing_history||0)+" already loaded.";
+  const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";detail.textContent=allResults.map(item=>item.symbol+": "+item.status+" ("+item.total_candles+" candles)").join("\n");
   const prior=$("historyBatchDetails");if(prior)prior.remove();detail.id="historyBatchDetails";$("historyBatchStatus").after(detail);
  }catch(e){$("historyBatchStatus").textContent="Batch history: "+e.message;}
 };
@@ -397,16 +403,22 @@ $("refreshQuality").onclick=async()=>{
 };
 $("refreshQualityBatch").onclick=async()=>{
  try{
-  if(!selectedKeys.length)throw new Error("Select an F&O batch of up to 50 stocks first.");
+  if(!selectedKeys.length)throw new Error("Select F&O stocks first.");
   const turnover_from_date=$("historyFrom").value,turnover_to_date=$("historyTo").value;
   if(!turnover_from_date||!turnover_to_date||turnover_to_date<turnover_from_date)throw new Error("Select a valid NSE turnover date range.");
   if((new Date(turnover_to_date+"T00:00:00")-new Date(turnover_from_date+"T00:00:00"))/86400000>180)throw new Error("Turnover baseline range cannot exceed 180 calendar days.");
-  $("qualityBatchStatus").textContent="Batch quality: refreshing "+selectedKeys.length+" stocks sequentially…";
-  const result=await post("/api/market-data/quality/refresh/batch",{keys:[...selectedKeys],turnover_from_date,turnover_to_date,minimum_turnover_sessions:10});
-  const counts=result.results.reduce((acc,item)=>{acc[item.status]=(acc[item.status]||0)+1;return acc;},{});
-  $("qualityBatchStatus").textContent="Batch quality: "+result.ready+" READY · "+(counts.not_ready||0)+" not ready · "+(counts.failed||0)+" failed. Scanner remains disabled.";
+  const allResults=[];
+  const chunks=Math.ceil(selectedKeys.length/50);
+  for(let i=0;i<selectedKeys.length;i+=50){
+   const batch=selectedKeys.slice(i,i+50);
+   $("qualityBatchStatus").textContent="Batch quality: refreshing batch "+(Math.floor(i/50)+1)+" of "+chunks+" ("+batch.length+" stocks)…";
+   const result=await post("/api/market-data/quality/refresh/batch",{keys:batch,turnover_from_date,turnover_to_date,minimum_turnover_sessions:10});
+   allResults.push(...result.results);
+  }
+  const counts=allResults.reduce((acc,item)=>{acc[item.status]=(acc[item.status]||0)+1;return acc;},{});
+  $("qualityBatchStatus").textContent="Batch quality: "+allResults.length+" stocks · "+(counts.ready||0)+" READY · "+(counts.not_ready||0)+" not ready · "+(counts.failed||0)+" failed. Scanner remains signal-only.";
   const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";
-  detail.textContent=result.results.map(item=>item.symbol+": "+(item.status==="ready"?"READY · RVOL "+Number(item.rvol).toFixed(2)+" · spread "+Number(item.spread_pct).toFixed(3)+"% · turnover ₹"+Number(item.average_turnover).toLocaleString("en-IN"):item.status.toUpperCase()+" · "+item.reason)).join("\n");
+  detail.textContent=allResults.map(item=>item.symbol+": "+(item.status==="ready"?"READY · RVOL "+Number(item.rvol).toFixed(2)+" · spread "+Number(item.spread_pct).toFixed(3)+"% · turnover ₹"+Number(item.average_turnover).toLocaleString("en-IN"):item.status.toUpperCase()+" · "+item.reason)).join("\n");
   const prior=$("qualityBatchDetails");if(prior)prior.remove();detail.id="qualityBatchDetails";$("qualityBatchStatus").after(detail);
  }catch(e){$("qualityBatchStatus").textContent="Batch quality: "+e.message;}
 };
