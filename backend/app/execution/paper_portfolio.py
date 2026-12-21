@@ -31,17 +31,20 @@ class PaperPortfolio:
         self.book = book or PositionBook()
         self.journal = order_store or journal
         self.reconciliation_report: ReconciliationReport | None = None
-        if order_store is not None:
+        if isinstance(self.journal, SQLitePaperOrderStore):
+            # Validate the same broker+store composition used by the API, not
+            # only the convenience order_store constructor path.
             self.reconciliation_report = reconcile_paper_state(
-                order_store.load_orders(), order_store.load_fills()
+                self.broker.list_orders(), self.journal.load_fills()
             )
             if not self.reconciliation_report.healthy:
+                self.broker.pause_entries()
                 details = "; ".join(
                     f"{issue.code}: {issue.message}"
                     for issue in self.reconciliation_report.issues
                 )
                 raise RuntimeError(
-                    "Paper state reconciliation failed; entries must remain paused. "
+                    "Paper state reconciliation failed; entries were paused. "
                     + details
                 )
         if self.journal is not None:
