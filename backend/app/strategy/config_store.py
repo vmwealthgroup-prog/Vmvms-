@@ -5,6 +5,7 @@ import json
 import sqlite3
 from pathlib import Path
 from threading import RLock
+from contextlib import contextmanager
 from typing import Any
 
 
@@ -24,10 +25,18 @@ class StrategyConfigStore:
                 )
             """)
 
+    @contextmanager
     def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=10)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def get(self) -> dict[str, Any] | None:
         with self._lock, self._connect() as connection:
