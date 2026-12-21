@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 class InstrumentKind(StrEnum):
     EQUITY = "EQUITY"
     INDEX_OPTION = "INDEX_OPTION"
+    STOCK_OPTION = "STOCK_OPTION"
 
 
 class OptionRight(StrEnum):
@@ -124,6 +125,9 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
         elif kind_text in {"OPTIDX", "INDEX_OPTION", "OPTION"} and exchange in {"NFO", "NSEFO", "NSE_FO"}:
             kind = InstrumentKind.INDEX_OPTION
             exchange = "NFO"
+        elif kind_text in {"OPTSTK", "STOCK_OPTION"} and exchange in {"NFO", "NSEFO", "NSE_FO"}:
+            kind = InstrumentKind.STOCK_OPTION
+            exchange = "NFO"
         else:
             # Other derivatives/segments are intentionally ignored.
             continue
@@ -158,18 +162,18 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             raise ValueError(f"Invalid numeric instrument field for {symbol}") from exc
         if lot_size <= 0 or tick_size <= 0:
             raise ValueError(f"Invalid lot size, tick size or strike for {symbol}")
-        if kind is InstrumentKind.INDEX_OPTION and (strike is None or strike <= 0):
-            raise ValueError(f"Index option {symbol} must have a positive strike")
+        if kind in {InstrumentKind.INDEX_OPTION, InstrumentKind.STOCK_OPTION} and (strike is None or strike <= 0):
+            raise ValueError(f"Option {symbol} must have a positive strike")
         expiry = None
         if row.get("expiry"):
             expiry = _parse_expiry(row["expiry"])
         right_text = row.get("right", "").upper()
         right = OptionRight(right_text) if right_text in {"CE", "PE"} else None
         underlying = row.get("underlying", "").upper() or None
-        if kind is InstrumentKind.INDEX_OPTION and (
+        if kind in {InstrumentKind.INDEX_OPTION, InstrumentKind.STOCK_OPTION} and (
             expiry is None or strike is None or right is None or not underlying
         ):
-            raise ValueError(f"Index option {symbol} lacks expiry/strike/right/underlying")
+            raise ValueError(f"Option {symbol} lacks expiry/strike/right/underlying")
         raw_active = next(
             (str(value or "").strip().lower()
              for key, value in raw.items()
