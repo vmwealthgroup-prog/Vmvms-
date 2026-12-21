@@ -41,10 +41,11 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 </div>
 <div class="card">
 <h2>3. Market instruments & SFeed</h2>
-<p class="muted">Refresh the official Kotak instrument master, browse the complete active F&O stock universe, or search NSE cash equities and index options. Select up to 50 cash instruments per read-only feed session.</p>
+<p class="muted">Refresh the official Kotak instrument master, browse the complete active F&O stock universe, or search NSE cash equities and index options. Select the complete mapped F&O cash universe for one read-only Kotak feed (up to 3000 tokens).</p>
 <button class="secondary" id="refreshMaster">Refresh Kotak instrument master</button>
 <button class="secondary" id="loadFnoUniverse">Load all F&O stocks</button>
-<button class="secondary" id="nextFnoBatch">Select next 50 F&O stocks</button>
+<button class="primary" id="selectAllFno">Select all F&O stocks for live feed</button>
+<button class="secondary" id="nextFnoBatch">Select next 50 for history/quality batch</button>
 <div id="fnoUniverse" class="status">Refresh the instrument master to load the F&O stock universe.</div>
 <label>Search instruments</label><input id="instrumentQuery" placeholder="RELIANCE, NIFTY, BANKNIFTY">
 <label>Instrument type</label><select id="instrumentKind"><option value="ALL">All supported</option><option value="EQUITY">NSE cash</option><option value="INDEX_OPTION">Index options</option><option value="STOCK_OPTION">Stock options</option></select>
@@ -153,7 +154,7 @@ async function searchInstruments(){
    const label=document.createElement("label"),checkbox=document.createElement("input");
    checkbox.type="checkbox";checkbox.value=item.key;checkbox.style.width="auto";
    checkbox.onchange=()=>{
-    if(checkbox.checked){if(selectedKeys.length>=50){checkbox.checked=false;show("Maximum 50 instruments");return;}selectedKeys.push(item.key);}
+    if(checkbox.checked){if(selectedKeys.length>=3000){checkbox.checked=false;show("Kotak SFeed supports up to 3000 tokens per connection");return;}selectedKeys.push(item.key);}
     else selectedKeys=selectedKeys.filter(x=>x!==item.key);
    };
    label.appendChild(checkbox);label.appendChild(document.createTextNode(" "+item.symbol+" — "+item.exchange+" — "+item.kind+(item.expiry?" — "+item.expiry:"")));
@@ -172,7 +173,7 @@ $("loadFnoUniverse").onclick=async()=>{
   fnoCashKeys=data.fno_stocks.filter(item=>item.cash_instrument_key).map(item=>item.cash_instrument_key);
   fnoBatchIndex=-1;
   const summary=document.createElement("p");
-  summary.textContent=data.fno_stock_count+" active F&O stock underlyings from Kotak master. Select cash instruments below (maximum 50 per feed session).";
+  summary.textContent=data.fno_stock_count+" active F&O stock underlyings from Kotak master. Select all mapped cash instruments for the live feed; history and quality warm-up runs in sequential batches of 50.";
   root.appendChild(summary);
   data.fno_stocks.forEach(item=>{
    const label=document.createElement("label"),checkbox=document.createElement("input");
@@ -182,7 +183,7 @@ $("loadFnoUniverse").onclick=async()=>{
    checkbox.checked=Boolean(item.cash_instrument_key&&selectedKeys.includes(item.cash_instrument_key));
    checkbox.onchange=()=>{
     if(checkbox.checked){
-     if(selectedKeys.length>=50){checkbox.checked=false;show("Maximum 50 instruments per feed session");return;}
+     if(selectedKeys.length>=3000){checkbox.checked=false;show("Kotak SFeed supports up to 3000 tokens per connection");return;}
      if(!selectedKeys.includes(item.cash_instrument_key))selectedKeys.push(item.cash_instrument_key);
     }else selectedKeys=selectedKeys.filter(key=>key!==item.cash_instrument_key);
    };
@@ -196,8 +197,19 @@ $("loadFnoUniverse").onclick=async()=>{
   indexNote.textContent="Index readiness — NIFTY 50, BANK NIFTY and SENSEX remain disabled until validated spot tokens and completed 5-minute data are available.";
   root.appendChild(indexNote);
   $("nextFnoBatch").disabled=fnoCashKeys.length===0;
-  $("nextFnoBatch").textContent="Select next 50 F&O stocks ("+fnoCashKeys.length+" mapped)";
+  $("nextFnoBatch").textContent="Select next 50 for history/quality ("+fnoCashKeys.length+" mapped)";
  }catch(e){$("fnoUniverse").textContent=e.message;}
+};
+$("selectAllFno").onclick=()=>{
+ if(!fnoCashKeys.length){show("Load the F&O universe and refresh the instrument master first.");return;}
+ selectedKeys=fnoCashKeys.slice(0,3000);
+ document.querySelectorAll("#fnoUniverse input[type=checkbox][data-key]").forEach(cb=>{cb.checked=selectedKeys.includes(cb.dataset.key);});
+ fnoBatchIndex=-1;
+ const status="All "+selectedKeys.length+" mapped F&O cash stocks selected for the live feed. History and quality refresh will still run in sequential batches of 50.";
+ $("fnoUniverse").dataset.batchStatus=status;
+ let node=$("fnoBatchStatus");
+ if(!node){node=document.createElement("p");node.id="fnoBatchStatus";node.className="muted";$("fnoUniverse").appendChild(node);}
+ node.textContent=status;
 };
 $("nextFnoBatch").onclick=()=>{
  if(!fnoCashKeys.length){show("Load the F&O universe and refresh the instrument master first.");return;}
@@ -350,7 +362,7 @@ function applyRiskConfig(c){
 }
 $("warmHistoryBatch").onclick=async()=>{
  try{
-  if(!selectedKeys.length)throw new Error("Select an F&O batch of up to 50 stocks first.");
+  if(!selectedKeys.length)throw new Error("Select F&O stocks first.");
   const from_date=$("historyFrom").value,to_date=$("historyTo").value;
   if(!from_date||!to_date||to_date<from_date)throw new Error("Select a valid history date range.");
   if((new Date(to_date+"T00:00:00")-new Date(from_date+"T00:00:00"))/86400000>30)throw new Error("History range cannot exceed 30 calendar days.");
