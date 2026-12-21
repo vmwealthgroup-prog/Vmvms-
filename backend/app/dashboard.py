@@ -38,10 +38,12 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 </div>
 <div class="card">
 <h2>3. Market instruments & SFeed</h2>
-<p class="muted">Refresh the official Kotak instrument master, search NSE cash equities or NIFTY/BANKNIFTY index options, select up to 50 instruments, then start the read-only market feed.</p>
+<p class="muted">Refresh the official Kotak instrument master, browse the complete active F&O stock universe, or search NSE cash equities and index options. Select up to 50 cash instruments per read-only feed session.</p>
 <button class="secondary" id="refreshMaster">Refresh Kotak instrument master</button>
+<button class="secondary" id="loadFnoUniverse">Load all F&O stocks</button>
+<div id="fnoUniverse" class="status">Refresh the instrument master to load the F&O stock universe.</div>
 <label>Search instruments</label><input id="instrumentQuery" placeholder="RELIANCE, NIFTY, BANKNIFTY">
-<label>Instrument type</label><select id="instrumentKind"><option value="ALL">All supported</option><option value="EQUITY">NSE cash</option><option value="INDEX_OPTION">Index options</option></select>
+<label>Instrument type</label><select id="instrumentKind"><option value="ALL">All supported</option><option value="EQUITY">NSE cash</option><option value="INDEX_OPTION">Index options</option><option value="STOCK_OPTION">Stock options</option></select>
 <button class="secondary" id="searchInstruments">Search</button>
 <div id="instrumentResults" class="status">Connect Kotak and refresh the instrument master.</div>
 <button class="primary" id="startFeed">Start market feed</button>
@@ -137,6 +139,36 @@ async function searchInstruments(){
 }
 $("refreshMaster").onclick=refreshMaster;
 $("searchInstruments").onclick=searchInstruments;
+$("loadFnoUniverse").onclick=async()=>{
+ try{
+  const response=await fetch("/api/scanner/universe"),data=await response.json();
+  if(!response.ok)throw new Error(data.detail||"Unable to load F&O stock universe");
+  const root=$("fnoUniverse");root.innerHTML="";
+  const summary=document.createElement("p");
+  summary.textContent=data.fno_stock_count+" active F&O stock underlyings from Kotak master. Select cash instruments below (maximum 50 per feed session).";
+  root.appendChild(summary);
+  data.fno_stocks.forEach(item=>{
+   const label=document.createElement("label"),checkbox=document.createElement("input");
+   checkbox.type="checkbox";checkbox.style.width="auto";
+   checkbox.disabled=!item.cash_instrument_key;
+   checkbox.checked=Boolean(item.cash_instrument_key&&selectedKeys.includes(item.cash_instrument_key));
+   checkbox.onchange=()=>{
+    if(checkbox.checked){
+     if(selectedKeys.length>=50){checkbox.checked=false;show("Maximum 50 instruments per feed session");return;}
+     if(!selectedKeys.includes(item.cash_instrument_key))selectedKeys.push(item.cash_instrument_key);
+    }else selectedKeys=selectedKeys.filter(key=>key!==item.cash_instrument_key);
+   };
+   label.appendChild(checkbox);
+   const detail=item.cash_instrument_key?" · cash token verified":" · cash instrument unavailable";
+   label.appendChild(document.createTextNode(" "+item.symbol+" · "+item.active_option_contracts+" active option contracts"+detail));
+   root.appendChild(label);
+  });
+  const indexNote=document.createElement("p");
+  indexNote.className="muted warning";
+  indexNote.textContent="Index readiness — NIFTY 50, BANK NIFTY and SENSEX remain disabled until validated spot tokens and completed 5-minute data are available.";
+  root.appendChild(indexNote);
+ }catch(e){$("fnoUniverse").textContent=e.message;}
+};
 $("startFeed").onclick=async()=>{
  try{const data=await post("/api/kotak/feed/start",{keys:selectedKeys});$("feedStatus").textContent="Feed: "+data.subscribed_instruments+" instruments — starting";await refreshFeed();}
  catch(e){$("feedStatus").textContent="Feed: "+e.message;}
