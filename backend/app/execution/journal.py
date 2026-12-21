@@ -1,0 +1,110 @@
+"""Durable SQLite append-only journal for confirmed execution fills.
+
+The journal is intentionally limited to immutable fills. It does not persist
+broker sessions, credentials, pending orders, cash, margin or live execution.
+"""
+import json
+import sqlite3
+from pathlib import Path
+
+from backend.app.execution.positions import ExecutionFill, ExecutionMode
+from backend.app.execution.protocol import OrderSide
+
+
+class SQLiteFillJournal:
+    """Persist confirmed fills with a unique fill ID and deterministic replay."""
+
+    def __init__(self, database_path: str | Path) -> None:
+        self.database_path = str(database_path)
+        if self.database_path != ":memory:":
+            Path(self.database_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS execution_fills (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fill_id TEXT NOT NULL UNIQUE,
+                    order_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    price REAL NOT NULL,
+                    execution_mode TEXT NOT NULL,
+                    multiplier REAL NOT NULL,
+                    payload TEXT NOT NULL
+                )
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=10)
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    @staticmethod
+    def _payload(fill: ExecutionFill) -> dict[str, object]:
+        return {
+            "fill_id": fill.fill_id,
+            "order_id": fill.order_id,
+            "symbol": fill.symbol,
+            "side": fill.side.value,
+            "quantity": fill.quantity,
+            "price": fill.price,
+            "execution_mode": fill.execution_mode.value,
+            "multiplier": fill.multiplier,
+        }
+
+    def append(self, fill: ExecutionFill) -> bool:
+        """Append once. Return False for an identical duplicate; reject ID reuse."""
+        payload = self._payload(fill)
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT payload FROM execution_fills WHERE fill_id = ?",
+                (fill.fill_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != encoded:
+                    raise ValueError("Fill ID already exists with different journal data")
+                return False
+            connection.execute(
+                """
+                INSERT INTO execution_fills
+                (fill_id, order_id, symbol, side, quantity, price,
+                 execution_mode, multiplier, payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fill.fill_id, fill.order_id, fill.symbol, fill.side.value,
+                    fill.quantity, fill.price, fill.execution_mode.value,
+                    fill.multiplier, encoded,
+                ),
+            )
+        return True
+
+    def load_fills(self) -> list[ExecutionFill]:
+        """Return all confirmed fills in original commit order for replay."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM execution_fills ORDER BY sequence ASC"
+            ).fetchall()
+        fills: list[ExecutionFill] = []
+        for (encoded,) in rows:
+            item = json.loads(encoded)
+            fills.append(
+                ExecutionFill(
+                    fill_id=item["fill_id"],
+                    order_id=item["order_id"],
+                    symbol=item["symbol"],
+                    side=OrderSide(item["side"]),
+                    quantity=item["quantity"],
+                    price=item["price"],
+                    execution_mode=ExecutionMode(item["execution_mode"]),
+                    multiplier=item["multiplier"],
+                )
+            )
+        return fills
+
+    def count(self) -> int:
+        with self._connect() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM execution_fills").fetchone()[0])
