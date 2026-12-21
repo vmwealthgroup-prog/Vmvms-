@@ -218,12 +218,15 @@ def resolve_index_option(
             not item.symbol.strip()
             or not item.underlying
             or not item.underlying.strip()
-            or item.strike is None
+            or not isinstance(item.strike, (int, float))
+            or isinstance(item.strike, bool)
             or not isfinite(item.strike)
             or item.strike <= 0
             or not isinstance(item.lot_size, int)
             or isinstance(item.lot_size, bool)
             or item.lot_size <= 0
+            or not isinstance(item.tick_size, (int, float))
+            or isinstance(item.tick_size, bool)
             or not isfinite(item.tick_size)
             or item.tick_size <= 0
         ):
