@@ -124,6 +124,11 @@ def status():
         "confirmation_timeframe": "5m", "intrabar_signals": False,
         "kill_switch_enabled": settings.global_kill_switch or paper_broker.entries_paused,
         "paper_entries_paused": paper_broker.entries_paused,
+        "paper_storage": {
+            "durable": True,
+            "orders": len(paper_broker.list_orders()),
+            "fills": paper_order_store.count(),
+        },
         "manual_order_api_enabled": False, "resume_api_enabled": False,
         "kotak_connected": kotak_sessions.connected,
         "market_feed": kotak_sfeed.status(),
