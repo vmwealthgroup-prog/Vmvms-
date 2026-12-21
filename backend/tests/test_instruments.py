@@ -74,7 +74,7 @@ def test_resolver_rejects_missing_underlying_contracts():
 def test_invalid_option_row_fails_closed():
     invalid = [{"tradingsymbol": "NIFTYCE", "exchange": "NFO",
                 "instrument_type": "OPTIDX", "name": "NIFTY"}]
-    with pytest.raises(ValueError, match="lacks"):
+    with pytest.raises(ValueError, match="positive strike"):
         parse_instrument_rows(invalid)
 
 
