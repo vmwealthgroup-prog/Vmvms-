@@ -148,3 +148,11 @@ def test_option_resolver_rejects_invalid_direct_instrument_objects(changes):
             [invalid], underlying="NIFTY", spot_price=27050,
             right=OptionRight.CE, as_of=date(2026, 12, 20),
         )
+
+
+@pytest.mark.parametrize("strike", ["0", "-1"])
+def test_parser_rejects_non_positive_index_option_strikes(strike):
+    invalid_rows = rows()
+    invalid_rows[1] = {**invalid_rows[1], "strike": strike}
+    with pytest.raises(ValueError, match="positive strike"):
+        parse_instrument_rows(invalid_rows)
