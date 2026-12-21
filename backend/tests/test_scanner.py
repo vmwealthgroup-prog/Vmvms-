@@ -166,3 +166,31 @@ def test_cash_scanner_rejects_short_above_ema200(monkeypatch):
         history(), 3.0, ScannerConfig()
     )
     assert direction is None
+
+
+def test_cash_scanner_allows_short_only_below_ema200(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.scanner as scanner
+
+    monkeypatch.setattr(scanner, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=69.0, vwap=80.0, ema9=70.0, ema20=75.0,
+        ema200=72.0, atr14=2.0,
+    ))
+    direction, _, _, _ = scanner._direction_and_structure(
+        history(), 3.0, ScannerConfig()
+    )
+    assert direction == "SHORT"
+
+
+def test_cash_scanner_rejects_short_below_vwap_but_above_ema200(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.scanner as scanner
+
+    monkeypatch.setattr(scanner, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=69.0, vwap=80.0, ema9=70.0, ema20=75.0,
+        ema200=65.0, atr14=2.0,
+    ))
+    direction, _, _, _ = scanner._direction_and_structure(
+        history(), 3.0, ScannerConfig()
+    )
+    assert direction is None
