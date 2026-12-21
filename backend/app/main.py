@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from backend.app.config import get_settings
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.journal import SQLitePaperOrderStore
 from backend.app.market_data.models import Candle, validate_candle_batch
 from backend.app.market_data.history_store import CandleHistoryStore
@@ -25,6 +26,7 @@ settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
 paper_order_store = SQLitePaperOrderStore(settings.paper_database_path)
 paper_broker = PaperBroker(settings.trading_mode, order_store=paper_order_store)
+paper_portfolio = PaperPortfolio(broker=paper_broker, journal=paper_order_store)
 if settings.global_kill_switch:
     paper_broker.pause_entries()
 
@@ -515,3 +517,30 @@ def create_paper_order():
 @app.get("/api/paper/orders")
 def list_paper_orders():
     return paper_broker.list_orders()
+
+
+@app.get("/api/paper/portfolio")
+def paper_portfolio_snapshot():
+    """Read-only positions reconstructed from confirmed durable paper fills."""
+    snapshot = paper_portfolio.snapshot()
+    return {
+        "mode": "PAPER",
+        "positions": [
+            {
+                "symbol": position.symbol,
+                "side": position.side,
+                "quantity": position.quantity,
+                "signed_quantity": position.signed_quantity,
+                "average_price": position.average_price,
+                "mark_price": position.mark_price,
+                "realized_pnl": position.realized_pnl,
+                "unrealized_pnl": position.unrealized_pnl,
+            }
+            for position in snapshot.positions
+        ],
+        "realized_pnl": snapshot.realized_pnl,
+        "unrealized_pnl": snapshot.unrealized_pnl,
+        "total_pnl": snapshot.total_pnl,
+        "live_execution_enabled": False,
+        "message": "Positions are derived from confirmed simulated fills only; pending orders are excluded.",
+    }
