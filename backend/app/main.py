@@ -238,6 +238,87 @@ def status():
     }
 
 
+@app.get("/api/scanner/readiness")
+def scanner_readiness(request: Request):
+    """Report per-stock live feed, completed-candle and quote readiness; never starts trading."""
+    require_local_request(request)
+    if kotak_catalog.count == 0:
+        raise HTTPException(status_code=409, detail="Refresh the Kotak instrument master first.")
+    now = datetime.now(timezone.utc)
+    feed = kotak_sfeed.status()
+    feed_symbols = {
+        str(symbol).strip().upper()
+        for symbol in feed.get("subscribed_symbols", [])
+        if isinstance(symbol, str) and symbol.strip()
+    }
+    rows = []
+    for item in kotak_catalog.fno_stock_universe():
+        if not item.cash_instrument_key:
+            rows.append({
+                "symbol": item.symbol, "ready": False,
+                "status": "UNMAPPED_CASH_INSTRUMENT",
+                "reason": "No uniquely mapped active NSE cash instrument",
+            })
+            continue
+        cash_item = next(
+            (candidate for candidate in kotak_catalog.fno_cash_instruments()
+             if candidate.key == item.cash_instrument_key),
+            None,
+        )
+        if cash_item is None:
+            rows.append({
+                "symbol": item.symbol, "ready": False,
+                "status": "CASH_INSTRUMENT_UNAVAILABLE",
+                "reason": "Mapped NSE cash instrument is unavailable in the current catalogue",
+            })
+            continue
+        symbol = cash_item.instrument.symbol
+        reasons = []
+        subscribed = symbol.strip().upper() in feed_symbols
+        if not feed.get("connected") or feed.get("stale") or not subscribed:
+            reasons.append("LIVE_FEED_NOT_FRESHLY_CONFIRMED")
+        candles = market_candle_store.get(symbol)
+        latest = candles[-1] if candles else None
+        candle_age_seconds = None
+        if len(candles) < 201:
+            reasons.append("HISTORY_WARMUP_INCOMPLETE")
+        if latest is not None:
+            candle_end = latest.timestamp.astimezone(timezone.utc) + timedelta(minutes=5)
+            candle_age_seconds = (now - candle_end).total_seconds()
+            if candle_age_seconds < 0 or candle_age_seconds > 600:
+                reasons.append("COMPLETED_CANDLE_STALE")
+        snapshot = market_quality_store.get(symbol, now=now)
+        if snapshot is None:
+            reasons.append("QUOTE_OR_QUALITY_STALE")
+        rows.append({
+            "symbol": symbol,
+            "ready": not reasons,
+            "status": "READY" if not reasons else "NOT_READY",
+            "feed_subscribed": subscribed,
+            "completed_candles": len(candles),
+            "latest_candle_at": latest.timestamp.isoformat() if latest else None,
+            "candle_age_seconds": candle_age_seconds,
+            "quality_fresh": snapshot is not None,
+            "reasons": reasons,
+        })
+    ready = sum(1 for row in rows if row["ready"])
+    return {
+        "checked_at": now.isoformat(),
+        "universe_count": len(rows),
+        "ready_count": ready,
+        "not_ready_count": len(rows) - ready,
+        "feed_state": feed.get("state"),
+        "feed_connected": bool(feed.get("connected")),
+        "feed_stale": bool(feed.get("stale")),
+        "feed_subscribed_count": feed.get("subscribed_instruments", 0),
+        "scanner_can_run_continuously": bool(rows) and ready == len(rows),
+        "scanner_execution_enabled": False,
+        "orders_placed": 0,
+        "live_execution_enabled": False,
+        "stocks": rows,
+    }
+
+
 @app.get("/api/market-data/history/status")
 def market_history_status():
     symbols = market_candle_store.symbols()
