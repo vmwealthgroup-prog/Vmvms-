@@ -130,3 +130,53 @@ def test_performance_summary_includes_costs_and_drawdown():
     assert summary.losses == 1
     assert summary.net_pnl == pytest.approx(2.0)
     assert summary.max_drawdown == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"entry_price": True},
+    {"stop_price": float("nan")},
+    {"target_price": float("inf")},
+    {"estimated_cost_per_unit": float("nan")},
+    {"lot_size": True},
+    {"lot_size": 1.5},
+])
+def test_risk_rejects_non_finite_boolean_or_non_integer_inputs(kwargs):
+    args = dict(
+        symbol="ABC", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=104,
+        context=context(),
+    )
+    args.update(kwargs)
+    with pytest.raises(ValueError):
+        assess_trade(**args)
+
+
+@pytest.mark.parametrize("ctx", [
+    context(realized_pnl=float("nan")),
+    context(unrealized_pnl=float("inf")),
+    context(open_positions=1.5),
+    context(consecutive_losses=True),
+    context(kill_switch_active=1),
+])
+def test_risk_rejects_invalid_portfolio_context(ctx):
+    with pytest.raises(ValueError):
+        assess_trade(
+            symbol="ABC", direction=TradeDirection.LONG,
+            entry_price=100, stop_price=98, target_price=104, context=ctx,
+        )
+
+
+@pytest.mark.parametrize("config", [
+    RiskConfig(risk_per_trade_pct=float("nan")),
+    RiskConfig(max_daily_loss_pct=float("inf")),
+    RiskConfig(max_open_positions=True),
+    RiskConfig(max_consecutive_losses=0),
+    RiskConfig(minimum_reward_risk=float("nan")),
+])
+def test_risk_rejects_invalid_risk_configuration(config):
+    with pytest.raises(ValueError):
+        assess_trade(
+            symbol="ABC", direction=TradeDirection.LONG,
+            entry_price=100, stop_price=98, target_price=104,
+            context=context(), config=config,
+        )
