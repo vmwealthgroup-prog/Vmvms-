@@ -28,3 +28,19 @@ def test_accepts_integer_lot_size_and_valid_precision():
     result = parse_instrument_rows([values])
     assert result[0].lot_size == 25
     assert result[0].tick_size == 0.05
+
+
+@pytest.mark.parametrize("active", ["unknown", "enabled", "2", "null", ""])
+def test_rejects_unknown_instrument_active_flags(active):
+    with pytest.raises(ValueError, match="Invalid active flag"):
+        parse_instrument_rows([row(active=active)])
+
+
+@pytest.mark.parametrize(
+    ("active", "expected"),
+    [("true", True), ("1", True), ("yes", True), ("false", False),
+     ("0", False), ("no", False), ("inactive", False)],
+)
+def test_parses_explicit_instrument_active_flags(active, expected):
+    parsed = parse_instrument_rows([row(active=active)])
+    assert parsed[0].active is expected
