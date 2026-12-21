@@ -79,3 +79,35 @@ def test_csv_loader_rejects_out_of_order_rows(tmp_path):
     )
     with pytest.raises(ValueError, match="chronological"):
         load_candle_csv(path)
+
+
+@pytest.mark.parametrize(
+    "bad_candle",
+    [
+        None,
+        object(),
+        Candle(
+            "", datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc),
+            100, 102, 99, 101, 1000,
+        ),
+        Candle(
+            "RELIANCE", "not-a-datetime",
+            100, 102, 99, 101, 1000,
+        ),
+        Candle(
+            "RELIANCE", datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc),
+            "100", 102, 99, 101, 1000,
+        ),
+        Candle(
+            "RELIANCE", datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc),
+            True, 102, 99, 101, 1000,
+        ),
+        Candle(
+            "RELIANCE", datetime(2026, 12, 1, 9, 15, tzinfo=timezone.utc),
+            100, 102, 99, 101, 1000, complete=1,
+        ),
+    ],
+)
+def test_replay_rejects_malformed_candle_fields(bad_candle):
+    with pytest.raises(ValueError):
+        list(replay_completed_candles([bad_candle]))
