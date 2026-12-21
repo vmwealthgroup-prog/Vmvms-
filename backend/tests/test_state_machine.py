@@ -74,3 +74,52 @@ def test_lifecycle_rejects_naive_timestamps_and_invalid_stop_geometry():
     )
     with pytest.raises(ValueError, match="below trigger"):
         lifecycle.register(bad_stop)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"ttl_bars": True}, {"ttl_bars": 0}, {"ttl_bars": 1.5},
+    {"bar_minutes": True}, {"bar_minutes": 1},
+])
+def test_lifecycle_rejects_invalid_configuration(kwargs):
+    with pytest.raises(ValueError):
+        SignalLifecycle(**kwargs)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("trigger_price", float("nan")),
+    ("invalidation_price", float("inf")),
+    ("rvol", float("nan")),
+    ("trigger_price", "101"),
+])
+def test_restore_rejects_non_numeric_or_non_finite_signal_values(field, value):
+    payload = SignalLifecycle().snapshot()
+    lifecycle = SignalLifecycle()
+    lifecycle.register(signal())
+    payload = lifecycle.snapshot()
+    payload[0][field] = value
+    with pytest.raises((ValueError, TypeError)):
+        SignalLifecycle.restore(payload)
+
+
+def test_restore_rejects_tampered_expiry_and_extra_fields():
+    lifecycle = SignalLifecycle()
+    lifecycle.register(signal())
+    payload = lifecycle.snapshot()
+    payload[0]["expires_at"] = (START + timedelta(minutes=15)).isoformat()
+    with pytest.raises(ValueError, match="identity or expiry"):
+        SignalLifecycle.restore(payload)
+    payload = lifecycle.snapshot()
+    payload[0]["unexpected"] = "ignored?"
+    with pytest.raises(ValueError, match="fields"):
+        SignalLifecycle.restore(payload)
+
+
+def test_duplicate_signal_identity_with_conflicting_payload_is_rejected():
+    lifecycle = SignalLifecycle()
+    lifecycle.register(signal())
+    conflicting = StrategySignal(
+        "RELIANCE", SignalSide.BUY, START.isoformat(),
+        102, 99, 2.5, "different trigger",
+    )
+    with pytest.raises(ValueError, match="Conflicting"):
+        lifecycle.register(conflicting)
