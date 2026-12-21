@@ -1,11 +1,23 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import sqlite3
 
 import pytest
 
 from backend.app.strategy.lifecycle_store import SQLiteSignalLifecycleStore
+from backend.app.strategy.signal_engine import SignalSide, StrategySignal
 from backend.app.strategy.state_machine import SignalLifecycle, SignalLifecycleStatus
-from backend.tests.test_state_machine import START, signal
+
+
+START = datetime(2026, 12, 21, 4, 0, tzinfo=timezone.utc)
+
+
+def signal(symbol="RELIANCE", minute=0):
+    stamp = START + timedelta(minutes=minute)
+    return StrategySignal(
+        symbol=symbol, side=SignalSide.BUY, candle_timestamp=stamp.isoformat(),
+        trigger_price=101, invalidation_price=99, rvol=2.5,
+        reason="closed 5m confirmation",
+    )
 
 
 def test_sqlite_store_restores_active_signal_and_deduplication(tmp_path):
