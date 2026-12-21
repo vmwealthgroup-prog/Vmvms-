@@ -80,3 +80,22 @@ def test_scanner_runtime_config_rejects_invalid_risk_budget():
     )
     with pytest.raises(ValueError, match="below"):
         invalid.validate()
+
+
+def test_scanner_runtime_config_rejects_risk_per_trade_above_engine_limit():
+    invalid = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=1, target_r_multiple=2,
+        risk_per_trade_pct=1.1,
+    )
+    with pytest.raises(ValueError, match="cannot exceed 1%"):
+        invalid.validate()
+
+
+def test_scanner_runtime_config_accepts_dashboard_risk_per_trade():
+    valid = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=1, target_r_multiple=2,
+        risk_per_trade_pct=0.5,
+    )
+    valid.validate()
