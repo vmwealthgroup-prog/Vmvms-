@@ -30,6 +30,7 @@ class ScannerRuntimeConfig:
     max_open_positions: int
     target_r_multiple: float
     minimum_rvol: float = 2.0
+    risk_per_trade_pct: float = 0.25
 
     def validate(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol.strip():
@@ -45,6 +46,7 @@ class ScannerRuntimeConfig:
             ("max_daily_loss_rupees", self.max_daily_loss_rupees),
             ("target_r_multiple", self.target_r_multiple),
             ("minimum_rvol", self.minimum_rvol),
+            ("risk_per_trade_pct", self.risk_per_trade_pct),
         ):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
                 raise ValueError(f"{name} must be positive")
@@ -54,6 +56,8 @@ class ScannerRuntimeConfig:
             raise ValueError("daily loss limit cannot exceed 5% of start-of-day equity")
         if self.target_r_multiple < 1:
             raise ValueError("target_r_multiple must be at least 1")
+        if self.risk_per_trade_pct > 1:
+            raise ValueError("risk_per_trade_pct cannot exceed 1%")
 
 
 class ContinuousPaperScanner:
@@ -194,7 +198,7 @@ class ContinuousPaperScanner:
                 context = self.risk_context_provider()
                 daily_pct = config.max_daily_loss_rupees / config.start_of_day_equity * 100
                 risk_config = RiskConfig(
-                    risk_per_trade_pct=min(0.25, daily_pct),
+                    risk_per_trade_pct=config.risk_per_trade_pct,
                     max_daily_loss_pct=daily_pct,
                     max_open_positions=config.max_open_positions,
                     minimum_reward_risk=config.target_r_multiple,
