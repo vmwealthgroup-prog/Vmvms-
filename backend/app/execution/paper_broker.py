@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace
 from math import isfinite
 from uuid import uuid4
 
+from backend.app.execution.intent_store import IntentState, SQLiteOrderIntentStore
 from backend.app.execution.journal import SQLitePaperOrderStore
 from backend.app.execution.models import OrderStatus
 from backend.app.execution.positions import ExecutionFill, ExecutionMode
@@ -35,10 +36,12 @@ class PaperBroker:
         self,
         trading_mode: str = "PAPER",
         order_store: SQLitePaperOrderStore | None = None,
+        intent_store: SQLiteOrderIntentStore | None = None,
     ) -> None:
         if trading_mode.upper() != "PAPER":
             raise ValueError("PaperBroker refuses non-PAPER execution mode")
         self.order_store = order_store
+        self.intent_store = intent_store
         self._orders: dict[str, PaperOrder] = {}
         self._entries_paused = False
         if self.order_store is not None:
@@ -56,27 +59,86 @@ class PaperBroker:
     def resume_entries(self) -> None:
         self._entries_paused = False
 
-    def submit(
-        self, symbol: str, side: OrderSide, quantity: int,
-        limit_price: float | None = None,
-    ) -> PaperOrder:
-        if self._entries_paused:
-            raise ValueError("Paper entries are paused by the kill switch")
-        if not symbol.strip():
+    @staticmethod
+    def _validate_order(
+        symbol: str, side: OrderSide, quantity: int, limit_price: float | None
+    ) -> None:
+        if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("Symbol is required")
         if not isinstance(side, OrderSide):
             raise ValueError("Unsupported order side")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("Quantity must be a positive integer")
         if limit_price is not None and (
-            not isfinite(limit_price) or limit_price <= 0
+            isinstance(limit_price, bool)
+            or not isinstance(limit_price, (int, float))
+            or not isfinite(limit_price)
+            or limit_price <= 0
         ):
             raise ValueError("Limit price must be finite and positive")
-        order = PaperOrder(str(uuid4()), symbol, side, quantity, limit_price)
+
+    def submit(
+        self, symbol: str, side: OrderSide, quantity: int,
+        limit_price: float | None = None, *, _order_id: str | None = None,
+    ) -> PaperOrder:
+        if self._entries_paused:
+            raise ValueError("Paper entries are paused by the kill switch")
+        self._validate_order(symbol, side, quantity, limit_price)
+        order = PaperOrder(
+            _order_id or str(uuid4()), symbol, side, quantity, limit_price
+        )
         if self.order_store is not None:
             self.order_store.save_order(order)
         self._orders[order.order_id] = order
         return order
+
+    def submit_idempotent(
+        self, idempotency_key: str, symbol: str, side: OrderSide,
+        quantity: int, limit_price: float | None = None,
+    ) -> PaperOrder:
+        """Submit a paper intent once; ambiguous prior attempts fail closed.
+
+        The caller must supply a stable key for one confirmed user action.
+        This method is paper-only and never calls a broker or network.
+        """
+        if self.intent_store is None:
+            raise ValueError("Durable order intent storage is not configured")
+        if self._entries_paused:
+            raise ValueError("Paper entries are paused by the kill switch")
+        self._validate_order(symbol, side, quantity, limit_price)
+        request = {
+            "mode": "PAPER",
+            "symbol": symbol.strip().upper(),
+            "side": side.value,
+            "quantity": quantity,
+            "limit_price": limit_price,
+        }
+        claim = self.intent_store.claim(idempotency_key, request)
+        existing = self._orders.get(claim.intent.internal_order_id)
+        if existing is not None:
+            if claim.intent.state is IntentState.RESERVED:
+                self.intent_store.set_state(idempotency_key, IntentState.SUBMITTED)
+            return existing
+        if not claim.created:
+            if claim.intent.state is IntentState.RESERVED:
+                self.intent_store.set_state(idempotency_key, IntentState.UNKNOWN)
+            raise ValueError(
+                "Previous order submission is unresolved; reconcile before retrying"
+            )
+        try:
+            order = self.submit(
+                symbol, side, quantity, limit_price,
+                _order_id=claim.intent.internal_order_id,
+            )
+            self.intent_store.set_state(idempotency_key, IntentState.SUBMITTED)
+            return order
+        except Exception:
+            # Do not release the key: a later retry must reconcile rather than
+            # risk creating a second order after an ambiguous persistence failure.
+            current = self.intent_store.get(idempotency_key)
+            if current is not None and current.state is IntentState.RESERVED:
+                self.intent_store.set_state(idempotency_key, IntentState.UNKNOWN)
+            raise
 
     def submit_exit(
         self, symbol: str, side: OrderSide, quantity: int,
@@ -87,14 +149,7 @@ class PaperBroker:
         The PaperPortfolio validates that this order reduces an existing
         position. This method remains paper-only and has no venue connection.
         """
-        if not symbol.strip() or not isinstance(side, OrderSide):
-            raise ValueError("Valid symbol and order side are required")
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
-            raise ValueError("Quantity must be a positive integer")
-        if limit_price is not None and (
-            not isfinite(limit_price) or limit_price <= 0
-        ):
-            raise ValueError("Limit price must be finite and positive")
+        self._validate_order(symbol, side, quantity, limit_price)
         order = PaperOrder(str(uuid4()), symbol, side, quantity, limit_price)
         if self.order_store is not None:
             self.order_store.save_order(order)
@@ -113,7 +168,7 @@ class PaperBroker:
             OrderStatus.REJECTED, OrderStatus.EXPIRED,
         }:
             raise ValueError("Terminal paper order cannot be filled")
-        if not isfinite(fill_price) or fill_price <= 0:
+        if isinstance(fill_price, bool) or not isinstance(fill_price, (int, float)) or not isfinite(fill_price) or fill_price <= 0:
             raise ValueError("Fill price must be finite and positive")
         fill_quantity = order.remaining_quantity if quantity is None else quantity
         if (
