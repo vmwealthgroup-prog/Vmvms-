@@ -222,3 +222,15 @@ def test_app_paper_broker_uses_durable_sqlite_store_and_starts_paused():
     assert main.settings.live_trading_enabled is False
     assert main.settings.live_order_adapter_enabled is False
     assert main.settings.allow_live is False
+
+
+def test_status_reports_durable_paper_order_and_fill_counts():
+    client = TestClient(app)
+    status = client.get("/api/status")
+    assert status.status_code == 200
+    storage = status.json()["paper_storage"]
+    assert storage["durable"] is True
+    assert storage["orders"] == len(main.paper_broker.list_orders())
+    assert storage["fills"] == main.paper_order_store.count()
+    assert status.json()["live_trading_enabled"] is False
+    assert status.json()["paper_entries_paused"] is True
