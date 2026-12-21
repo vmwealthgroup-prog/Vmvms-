@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -8,6 +9,8 @@ from backend.app.market_data.models import Candle
 from backend.app.market_data.quality import MarketQualitySnapshot, MarketQualityStore
 from backend.app.strategy.continuous_scanner import ContinuousPaperScanner, ScannerRuntimeConfig
 from backend.app.strategy.risk import RiskContext
+from backend.app.strategy.signal_engine import SignalSide, StrategySignal
+import backend.app.strategy.continuous_scanner as scanner_module
 
 
 def config():
@@ -148,3 +151,52 @@ def test_pending_orders_for_other_symbols_still_consume_global_position_capacity
     effective = scanner._risk_context_with_pending_orders(base, "RELIANCE")
     assert effective.open_positions == 2
     assert effective.already_holding_symbol is False
+
+
+def test_validated_signal_is_preview_only_and_never_submits_an_order(monkeypatch):
+    quality = MarketQualityStore()
+    quality.update(MarketQualitySnapshot(
+        symbol="RELIANCE", observed_at=datetime.now(timezone.utc),
+        source="kotak_quotes", daily_move_pct=3.0, rvol=3.0,
+        bid=120.0, ask=120.1, average_turnover=1_000_000_000.0,
+    ))
+    broker = PaperBroker()
+    scanner = ContinuousPaperScanner(
+        history=CandleHistoryStore(), quality=quality, broker=broker,
+        config_provider=config,
+        risk_context_provider=lambda: RiskContext(
+            start_of_day_equity=100000, kill_switch_active=False
+        ),
+    )
+    monkeypatch.setattr(
+        scanner_module, "calculate_relative_volume",
+        lambda _candles: SimpleNamespace(rvol=3.0),
+    )
+    monkeypatch.setattr(
+        scanner_module, "scan_cash_candidate",
+        lambda *args, **kwargs: SimpleNamespace(
+            eligible=True, score=100, rejections=(),
+        ),
+    )
+    monkeypatch.setattr(
+        scanner_module, "evaluate_momentum_pullback",
+        lambda candles, **kwargs: StrategySignal(
+            symbol="RELIANCE", side=SignalSide.BUY,
+            candle_timestamp=candles[-1].timestamp.isoformat(),
+            trigger_price=120.0, invalidation_price=119.0,
+            rvol=3.0, reason="test validated setup",
+        ),
+    )
+
+    scanner.start()
+    result = None
+    for index in range(201):
+        result = scanner.on_completed_candle(candle(index))
+
+    assert result["event"] == "PAPER_SIGNAL_READY"
+    assert result["side"] == "BUY"
+    assert result["order_submitted"] is False
+    assert result["quantity_preview"] > 0
+    assert scanner.status()["signals"] == 1
+    assert scanner.status()["orders"] == 0
+    assert broker.list_orders() == []
