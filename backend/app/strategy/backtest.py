@@ -39,6 +39,24 @@ class PerformanceSummary:
     max_drawdown: float
 
 
+def _finite_number(value: object, name: str, *, positive: bool = False,
+                   non_negative: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
+    number = float(value)
+    if positive and number <= 0:
+        raise ValueError(f"{name} must be positive")
+    if non_negative and number < 0:
+        raise ValueError(f"{name} must be non-negative")
+    return number
+
+
+def _positive_integer(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
 def simulate_trade(
     candles: Sequence[Candle],
     *,
@@ -55,11 +73,15 @@ def simulate_trade(
         raise ValueError("A trade simulation accepts one symbol")
     if len(candles) < 2:
         raise ValueError("At least one post-signal candle is required")
-    numbers = (stop_price, target_price, slippage_per_unit, fee_per_unit_per_side)
-    if any(not isfinite(x) for x in numbers) or min(stop_price, target_price) <= 0:
-        raise ValueError("Stops and targets must be positive finite values")
-    if slippage_per_unit < 0 or fee_per_unit_per_side < 0 or quantity < 1:
-        raise ValueError("Quantity must be positive and costs non-negative")
+    stop_price = _finite_number(stop_price, "stop_price", positive=True)
+    target_price = _finite_number(target_price, "target_price", positive=True)
+    slippage_per_unit = _finite_number(slippage_per_unit, "slippage_per_unit", non_negative=True)
+    fee_per_unit_per_side = _finite_number(
+        fee_per_unit_per_side, "fee_per_unit_per_side", non_negative=True
+    )
+    quantity = _positive_integer(quantity, "quantity")
+    if not isinstance(direction, TradeDirection):
+        raise ValueError("direction must be a TradeDirection")
 
     entry_bar = candles[1]
     entry = entry_bar.open
