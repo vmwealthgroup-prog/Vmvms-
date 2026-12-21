@@ -108,3 +108,111 @@ class SQLiteFillJournal:
     def count(self) -> int:
         with self._connect() as connection:
             return int(connection.execute("SELECT COUNT(*) FROM execution_fills").fetchone()[0])
+
+
+class SQLitePaperOrderStore(SQLiteFillJournal):
+    """Persist paper order state and confirmed fills in one SQLite transaction."""
+
+    def __init__(self, database_path: str | Path) -> None:
+        super().__init__(database_path)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS paper_orders (
+                    order_id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    limit_price REAL,
+                    status TEXT NOT NULL,
+                    filled_quantity INTEGER NOT NULL,
+                    average_fill_price REAL
+                )
+                """
+            )
+
+    @staticmethod
+    def _order_values(order: object) -> tuple[object, ...]:
+        return (
+            order.order_id, order.symbol, order.side.value, order.quantity,
+            order.limit_price, order.status.value, order.filled_quantity,
+            order.average_fill_price,
+        )
+
+    def save_order(self, order: object) -> None:
+        values = self._order_values(order)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO paper_orders
+                (order_id, symbol, side, quantity, limit_price, status,
+                 filled_quantity, average_fill_price)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(order_id) DO UPDATE SET
+                    symbol=excluded.symbol, side=excluded.side,
+                    quantity=excluded.quantity, limit_price=excluded.limit_price,
+                    status=excluded.status, filled_quantity=excluded.filled_quantity,
+                    average_fill_price=excluded.average_fill_price
+                """,
+                values,
+            )
+
+    def record_fill(self, order: object, fill: ExecutionFill) -> None:
+        """Atomically persist updated order state and its fill event."""
+        payload = self._payload(fill)
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT payload FROM execution_fills WHERE fill_id = ?",
+                (fill.fill_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != encoded:
+                    raise ValueError("Fill ID already exists with different journal data")
+                raise ValueError("Fill event already recorded")
+            connection.execute(
+                """
+                INSERT INTO execution_fills
+                (fill_id, order_id, symbol, side, quantity, price,
+                 execution_mode, multiplier, payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fill.fill_id, fill.order_id, fill.symbol, fill.side.value,
+                    fill.quantity, fill.price, fill.execution_mode.value,
+                    fill.multiplier, encoded,
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO paper_orders
+                (order_id, symbol, side, quantity, limit_price, status,
+                 filled_quantity, average_fill_price)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(order_id) DO UPDATE SET
+                    status=excluded.status, filled_quantity=excluded.filled_quantity,
+                    average_fill_price=excluded.average_fill_price
+                """,
+                self._order_values(order),
+            )
+
+    def load_orders(self) -> list[object]:
+        from backend.app.execution.models import OrderStatus
+        from backend.app.execution.paper_broker import PaperOrder
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT order_id, symbol, side, quantity, limit_price, status,
+                       filled_quantity, average_fill_price
+                FROM paper_orders ORDER BY rowid ASC
+                """
+            ).fetchall()
+        return [
+            PaperOrder(
+                order_id=row[0], symbol=row[1], side=OrderSide(row[2]),
+                quantity=row[3], limit_price=row[4], status=OrderStatus(row[5]),
+                filled_quantity=row[6], average_fill_price=row[7],
+            )
+            for row in rows
+        ]
