@@ -50,3 +50,38 @@ def test_catalog_resolves_unique_keys_and_rejects_ambiguous_symbols():
     assert [item.token for item in selected] == ["11536", "98765"]
     with pytest.raises(ValueError, match="ambiguous"):
         catalog.resolve_symbols(["RELIANCE-EQ"])
+
+
+
+def test_catalog_exposes_distinct_active_fno_stock_underlyings():
+    csv_text = "\n".join([
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize",
+        "70001,,OPTSTK,nse_fo,RELIANCE,RELIANCE27JAN2500CE,CE,1790000000,250000,5,250",
+        "70002,,OPTSTK,nse_fo,RELIANCE,RELIANCE27JAN2500PE,PE,1790000000,250000,5,250",
+        "70003,,OPTSTK,nse_fo,TCS,TCS27JAN3500CE,CE,1790000000,350000,5,175",
+        "70004,,OPTSTK,nse_fo,INFY,INFY27JAN1500CE,CE,1790000000,150000,5,300",
+    ])
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
+    catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+
+    assert catalog.search(kind="STOCK_OPTION")
+    assert catalog.fno_stock_universe() == [
+        {"symbol": "INFY", "active_option_contracts": 1},
+        {"symbol": "RELIANCE", "active_option_contracts": 2},
+        {"symbol": "TCS", "active_option_contracts": 1},
+    ]
+
+
+def test_catalog_does_not_include_inactive_or_non_stock_option_rows():
+    csv_text = "\n".join([
+        "pSymbol,pGroup,pInstType,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,dTickSize ,lLotSize,active",
+        "70001,,OPTSTK,nse_fo,RELIANCE,RELIANCE27JAN2500CE,CE,1790000000,250000,5,250,true",
+        "70002,,OPTSTK,nse_fo,TCS,TCS27JAN3500CE,CE,1790000000,350000,5,175,false",
+        "70003,,OPTIDX,nse_fo,NIFTY,NIFTY27JAN25000CE,CE,1790000000,2500000,5,65,true",
+    ])
+    catalog = KotakInstrumentCatalog(http_get=lambda _url: csv_text)
+    catalog.refresh(["https://lapi.kotaksecurities.com/master.csv"])
+
+    assert catalog.fno_stock_universe() == [
+        {"symbol": "RELIANCE", "active_option_contracts": 1}
+    ]
