@@ -30,6 +30,34 @@ class ScannerConfig:
     minimum_score: int = 70
 
 
+def _validate_config(config: ScannerConfig) -> None:
+    if not isinstance(config, ScannerConfig):
+        raise ValueError("config must be a ScannerConfig")
+    numeric_fields = (
+        ("min_price", config.min_price), ("max_price", config.max_price),
+        ("min_daily_move_pct", config.min_daily_move_pct),
+        ("min_rvol", config.min_rvol), ("preferred_rvol", config.preferred_rvol),
+        ("max_spread_pct", config.max_spread_pct),
+        ("preferred_spread_pct", config.preferred_spread_pct),
+        ("min_average_turnover", config.min_average_turnover),
+    )
+    for name, value in numeric_fields:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+            raise ValueError(f"{name} must be a finite number")
+    if config.min_price <= 0 or config.max_price < config.min_price:
+        raise ValueError("price range must be positive and max_price >= min_price")
+    if config.min_daily_move_pct < 0 or config.min_rvol < 0:
+        raise ValueError("daily-move and RVOL thresholds must be non-negative")
+    if config.preferred_rvol < config.min_rvol:
+        raise ValueError("preferred_rvol must be >= min_rvol")
+    if config.max_spread_pct < 0 or not 0 <= config.preferred_spread_pct <= config.max_spread_pct:
+        raise ValueError("spread thresholds must satisfy 0 <= preferred <= maximum")
+    if config.min_average_turnover < 0:
+        raise ValueError("min_average_turnover must be non-negative")
+    if isinstance(config.minimum_score, bool) or not isinstance(config.minimum_score, int) or not 0 <= config.minimum_score <= 100:
+        raise ValueError("minimum_score must be an integer from 0 to 100")
+
+
 @dataclass(frozen=True, slots=True)
 class ScanCandidate:
     symbol: str
@@ -62,7 +90,7 @@ def _quality_score(rvol: float, daily_move: float, aligned: bool,
 
 def _validate_inputs(rvol: float, spread_pct: float, turnover: float) -> None:
     for value, name in ((rvol, "rvol"), (spread_pct, "spread_pct"), (turnover, "average_turnover")):
-        if not isfinite(value) or value < 0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and non-negative")
 
 
@@ -94,13 +122,14 @@ def scan_cash_candidate(
     config: ScannerConfig = ScannerConfig(),
 ) -> ScanCandidate:
     """Evaluate one NSE cash symbol using completed 5m candles and quote-quality inputs."""
-    if not symbol.strip() or not candles:
+    _validate_config(config)
+    if not isinstance(symbol, str) or not symbol.strip() or not candles:
         raise ValueError("A symbol and completed candle history are required")
     validate_candle_batch(list(candles))
     if len({c.symbol for c in candles}) != 1 or candles[-1].symbol != symbol:
         raise ValueError("Cash scanner requires one matching symbol")
     _validate_inputs(rvol, spread_pct, average_turnover)
-    if not isfinite(daily_move_pct):
+    if isinstance(daily_move_pct, bool) or not isinstance(daily_move_pct, (int, float)) or not isfinite(daily_move_pct):
         raise ValueError("daily_move_pct must be finite")
     if len(candles) < 201:
         raise ValueError("At least 201 completed 5m candles are required")
@@ -179,6 +208,7 @@ def scan_index_option_candidate(
     right: OptionRight | None = None, config: ScannerConfig = ScannerConfig(),
 ) -> ScanCandidate:
     """Choose a current option contract only after underlying and option-liquidity gates."""
+    _validate_config(config)
     if len(underlying_candles) < 201:
         raise ValueError("At least 201 completed underlying 5m candles are required")
     validate_candle_batch(list(underlying_candles))
