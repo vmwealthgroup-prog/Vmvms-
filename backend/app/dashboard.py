@@ -62,6 +62,8 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <button class="secondary" id="selectAllScan">Select All</button>
 <button class="secondary" id="clearScanSelection">Clear Selection</button>
 <div class="status" id="scanStatus">Scanner: not run</div>
+<button class="secondary" id="refreshReadiness">Check full-universe live readiness</button>
+<div class="status" id="readinessStatus">Readiness: not checked</div>
 <div id="scanResults" class="status">Run a scan after loading history and refreshing market quality for your stock universe.</div>
 <div class="status" id="scanSelection">Selected stocks: none</div>
 <div class="status"><strong>BUY Signals</strong><div id="buySignals">No active BUY signals.</div></div>
@@ -318,6 +320,20 @@ function renderScanResults(){
  });
  root.appendChild(table);renderScanSelection();
 }
+async function refreshScannerReadiness(){
+ $("readinessStatus").textContent="Readiness: checking every mapped F&O stock…";
+ try{
+  const response=await fetch("/api/scanner/readiness");
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||"Readiness check failed");
+  $("readinessStatus").textContent="Live readiness: "+data.ready_count+"/"+data.universe_count+" stocks ready · feed "+data.feed_state+(data.feed_stale?" (stale)":"")+" · "+data.not_ready_count+" blocked. Continuous scanner "+(data.scanner_can_run_continuously?"data-ready":"NOT READY")+". No orders submitted.";
+  $("readinessStatus").className="status "+(data.scanner_can_run_continuously?"ok":"warning");
+  const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";
+  detail.textContent=data.stocks.filter(x=>!x.ready).map(x=>x.symbol+": "+(x.reasons||[x.reason||x.status]).join(", ")).join("\n")||"All mapped F&O stocks passed the current readiness checks.";
+  const prior=$("readinessDetails");if(prior)prior.remove();detail.id="readinessDetails";$("readinessStatus").after(detail);
+ }catch(e){$("readinessStatus").textContent="Readiness: "+e.message;}
+}
+$("refreshReadiness").onclick=refreshScannerReadiness;
 $("runStockScan").onclick=async()=>{
  $("scanStatus").textContent="Scanner: checking eligible NSE stocks…";
  try{const data=await post("/api/strategy/scan");scanCandidates=data.candidates||[];selectedScanKeys.clear();renderScanResults();
