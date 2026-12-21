@@ -48,6 +48,9 @@ Pure decision service that returns APPROVE or REJECT with reason codes and calcu
 ### Execution
 Use the common adapter interface. Paper orders must pass the risk-gated pipeline; direct manual order creation remains disabled. The Kotak live scaffold rejects submissions unconditionally.
 
+### Positions and portfolio
+Create or change a position only from a confirmed execution fill; pending orders and signals are not positions. The in-memory `PositionBook` is keyed by execution mode and symbol, applies weighted-average cost, realizes PnL on closes and reversals, deduplicates fill IDs, and marks unrealized PnL from explicit prices. Snapshots report realized and unrealized PnL only; they do not represent cash, margin, buying power, fees, taxes or funding. A future persistent portfolio service must reconcile fills, broker positions and cash independently before live execution can be considered.
+
 ### Backtester
 Replay historical events in timestamp order. Use the same strategy and risk logic as paper mode where practical. Prevent look-ahead, survivorship and contract-selection leakage.
 
