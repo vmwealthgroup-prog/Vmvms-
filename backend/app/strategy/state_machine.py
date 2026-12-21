@@ -42,6 +42,10 @@ class SignalLifecycle:
         self._ttl = timedelta(minutes=ttl_bars * bar_minutes)
         self._records: dict[str, SignalLifecycleRecord] = {}
 
+    @property
+    def ttl_bars(self) -> int:
+        return self._ttl_bars
+
     @staticmethod
     def _parse_timestamp(value: str | datetime) -> datetime:
         if isinstance(value, str):
