@@ -129,13 +129,17 @@ def reconcile_paper_state(orders: list[object], fills: list[ExecutionFill]) -> R
             else OrderStatus.FILLED if filled == quantity
             else OrderStatus.PARTIALLY_FILLED
         )
-        if status in {OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.FILLED}:
-            if status is not expected_status:
-                issues.append(ReconciliationIssue(
-                    "order_status_mismatch",
-                    f"Order status {status.value} conflicts with journal fills (expected {expected_status.value})",
-                    order_id,
-                ))
+        status_is_consistent = (
+            status is expected_status
+            if status in {OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.FILLED}
+            else filled < quantity
+        )
+        if not status_is_consistent:
+            issues.append(ReconciliationIssue(
+                "order_status_mismatch",
+                f"Order status {status.value} conflicts with journal fill quantity {filled}",
+                order_id,
+            ))
         actual_average = getattr(order, "average_fill_price", None)
         if filled == 0:
             if actual_average is not None:
