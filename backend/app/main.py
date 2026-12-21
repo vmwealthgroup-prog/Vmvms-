@@ -26,6 +26,9 @@ from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloade
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
 from backend.app.strategy.config_store import StrategyConfigStore
 from backend.app.strategy.scanner import scan_cash_universe
+from backend.app.strategy.lifecycle_store import SQLiteSignalLifecycleStore
+from backend.app.strategy.state_machine import SignalLifecycle
+from backend.app.strategy.signal_engine import evaluate_momentum_pullback
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -54,6 +57,10 @@ kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
 market_quality_store = MarketQualityStore(max_age_seconds=30)
 strategy_config_store = StrategyConfigStore(settings.paper_database_path)
+signal_lifecycle_store = SQLiteSignalLifecycleStore(settings.paper_database_path)
+# A corrupt or tampered snapshot intentionally prevents startup rather than
+# silently resetting signal deduplication state.
+signal_lifecycle = signal_lifecycle_store.load()
 
 
 @app.on_event("shutdown")
@@ -894,6 +901,12 @@ def scan_market_universe(request: Request):
         }
         instrument_by_symbol[instrument.symbol] = item
     candidates = scan_cash_universe(histories, quality)
+    # Expire stale records before considering new signals. Persist each
+    # state transition before returning it to the dashboard.
+    lifecycle_now = datetime.now().astimezone()
+    signal_lifecycle.expire(lifecycle_now)
+    signal_lifecycle_store.save(signal_lifecycle)
+
     passed = []
     for candidate in candidates:
         if not candidate.eligible:
@@ -901,6 +914,19 @@ def scan_market_universe(request: Request):
         item = instrument_by_symbol.get(candidate.symbol)
         if item is None:
             continue
+        signal = evaluate_momentum_pullback(
+            histories[candidate.symbol],
+            rvol=quality[candidate.symbol]["rvol"],
+        )
+        lifecycle_record = None
+        if signal is not None:
+            try:
+                lifecycle_record = signal_lifecycle.register(signal)
+            except ValueError:
+                # Existing active signal or a conflicting identity is not
+                # re-issued. The scanner result remains informational only.
+                lifecycle_record = None
+            signal_lifecycle_store.save(signal_lifecycle)
         passed.append({
             "key": item.key, "symbol": candidate.symbol,
             "direction": candidate.direction, "score": candidate.score,
@@ -908,6 +934,8 @@ def scan_market_universe(request: Request):
             "daily_move_pct": candidate.daily_move_pct,
             "rvol": candidate.rvol, "spread_pct": candidate.spread_pct,
             "reasons": list(candidate.reasons),
+            "signal_id": lifecycle_record.signal_id if lifecycle_record else None,
+            "signal_status": lifecycle_record.status.value if lifecycle_record else None,
         })
     return {
         "scanned_at": datetime.now().astimezone().isoformat(),
@@ -918,6 +946,25 @@ def scan_market_universe(request: Request):
         "not_ready_count": not_ready, "passed_count": len(passed),
         "candidates": passed, "selection_required": True,
         "orders_placed": 0, "execution_mode": "PAPER",
+        "live_execution_enabled": False,
+    }
+
+
+@app.get("/api/strategy/signals")
+def list_strategy_signals(request: Request):
+    """Return durable signal lifecycle state; this endpoint never submits orders."""
+    require_local_request(request)
+    now = datetime.now().astimezone()
+    expired = signal_lifecycle.expire(now)
+    if expired:
+        signal_lifecycle_store.save(signal_lifecycle)
+    return {
+        "signals": signal_lifecycle.snapshot(),
+        "active_count": sum(1 for item in signal_lifecycle.snapshot() if item["status"] == "ACTIVE"),
+        "ttl_bars": signal_lifecycle.ttl_bars,
+        "bar_minutes": 5,
+        "orders_placed": 0,
+        "scanner_connected": False,
         "live_execution_enabled": False,
     }
 
