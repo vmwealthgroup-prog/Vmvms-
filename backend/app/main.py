@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from backend.app.config import get_settings
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.journal import SQLitePaperOrderStore
 from backend.app.market_data.models import Candle, validate_candle_batch
 from backend.app.market_data.history_store import CandleHistoryStore
 from backend.app.market_data.kotak_auth import KotakSessionManager
