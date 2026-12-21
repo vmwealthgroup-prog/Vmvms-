@@ -205,12 +205,15 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
             if current is None:
                 raise ValueError("Cannot record a fill for an order missing from durable storage")
             previous_filled = order.filled_quantity - fill.quantity
+            expected_prior_status = (
+                "PENDING" if previous_filled == 0 else "PARTIALLY_FILLED"
+            )
             if (
                 current[0] != order.symbol
                 or current[1] != order.side.value
                 or current[2] != order.quantity
                 or current[3] != previous_filled
-                or current[4] != expected_prior_status.value
+                or current[4] != expected_prior_status
                 or fill.order_id != order.order_id
                 or fill.symbol != order.symbol
                 or fill.side is not order.side
@@ -241,7 +244,7 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
                 (
                     order.status.value, order.filled_quantity,
                     order.average_fill_price, order.order_id, previous_filled,
-                    expected_prior_status.value,
+                    expected_prior_status,
                 ),
             )
             if updated.rowcount != 1:
