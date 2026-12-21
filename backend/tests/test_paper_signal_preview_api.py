@@ -24,6 +24,7 @@ def setup_preview(monkeypatch, *, signal_age_minutes=1, quote_age_seconds=1):
     lifecycle = SignalLifecycle(ttl_bars=2)
     record = lifecycle.register(signal)
     monkeypatch.setattr(main, "signal_lifecycle", lifecycle)
+    monkeypatch.setattr(main, "signal_lifecycle_store", SimpleNamespace(save=lambda _value: None))
 
     quality = MarketQualityStore(max_age_seconds=30)
     quality.update(MarketQualitySnapshot(
