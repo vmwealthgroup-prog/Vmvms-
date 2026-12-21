@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 import ipaddress
 import logging
 
@@ -72,6 +72,12 @@ class KotakFeedStartInput(BaseModel):
 
 class KotakQuoteInput(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=50)
+
+
+class KotakDailyHistoryInput(BaseModel):
+    key: str = Field(min_length=1, max_length=256)
+    from_date: date
+    to_date: date
 
 
 class CandleInput(BaseModel):
@@ -315,6 +321,57 @@ def fetch_kotak_quotes(payload: KotakQuoteInput, request: Request):
     except Exception as exc:
         # Do not leak broker SDK responses, credentials or session metadata.
         raise HTTPException(status_code=502, detail="Kotak quote request failed. Check the session and retry.") from exc
+
+
+@app.post("/api/kotak/history/daily")
+def fetch_kotak_daily_history(payload: KotakDailyHistoryInput, request: Request):
+    """Fetch read-only daily OHLCV for one selected catalogue instrument."""
+    require_local_request(request)
+    if not kotak_sessions.connected or kotak_sessions.client is None:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before fetching daily history.")
+    if payload.to_date < payload.from_date:
+        raise HTTPException(status_code=422, detail="to_date must be on or after from_date.")
+    try:
+        instruments = kotak_catalog.resolve_keys([payload.key])
+        if len(instruments) != 1:
+            raise ValueError("Exactly one catalogue instrument is required")
+        instrument = instruments[0]
+        if instrument.exchange not in {"NSE", "NFO"}:
+            raise ValueError("Daily history currently supports NSE catalogue instruments only")
+        segment = "nse_cm" if instrument.exchange == "NSE" else "nse_fo"
+        provider = KotakNeoMarketData(kotak_sessions.client)
+        candles = provider.fetch_historical_daily(
+            exchange_segment=segment,
+            instrument_token=instrument.token or "",
+            from_date=payload.from_date,
+            to_date=payload.to_date,
+            symbol=instrument.symbol,
+        )
+        return {
+            "source": "kotak_daily_ohlcv",
+            "symbol": instrument.symbol,
+            "catalogue_key": payload.key,
+            "count": len(candles),
+            "bars": [
+                {
+                    "timestamp": item.timestamp.isoformat(),
+                    "open": item.open, "high": item.high, "low": item.low,
+                    "close": item.close, "volume": item.volume,
+                }
+                for item in candles
+            ],
+            "traded_value": None,
+            "average_turnover": None,
+            "scanner_connected": False,
+            "message": "Kotak daily history supplies OHLCV only; traded value and average turnover are not provided or inferred.",
+            "live_execution_enabled": False,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Kotak daily-history request failed. Check the session, date range and instrument.") from exc
 
 
 @app.post("/api/kotak/feed/start")
