@@ -27,6 +27,7 @@ from backend.app.market_data.nse_bhavcopy import average_actual_turnover
 from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
 from backend.app.strategy.config_store import StrategyConfigStore
+from backend.app.strategy.continuous_scanner import ContinuousPaperScanner, ScannerRuntimeConfig
 from backend.app.strategy.scanner import scan_cash_universe
 from backend.app.strategy.lifecycle_store import SQLiteSignalLifecycleStore
 from backend.app.strategy.state_machine import SignalLifecycle
@@ -56,14 +57,54 @@ def create_kotak_client(consumer_key: str):
 kotak_sessions = KotakSessionManager(create_kotak_client)
 tick_stream_hub = TickStreamHub()
 market_candle_store = CandleHistoryStore()
-kotak_sfeed = KotakSFeedManager(
-    lambda: kotak_sessions.client, on_candle=market_candle_store.append,
-    on_tick=tick_stream_hub.publish,
-)
+scanner_candle_store = CandleHistoryStore()
+continuous_scanner: ContinuousPaperScanner | None = None
+scanner_start_note = "Scanner is stopped; start the complete F&O live feed to initialize it."
 kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
 market_quality_store = MarketQualityStore(max_age_seconds=30)
 strategy_config_store = StrategyConfigStore(settings.paper_database_path)
+
+
+def scanner_runtime_config() -> ScannerRuntimeConfig:
+    saved = strategy_config_store.get()
+    if not saved:
+        raise ValueError("Save strategy risk settings before starting the continuous scanner.")
+    symbols = tuple(item.instrument.symbol for item in kotak_catalog.fno_cash_instruments())
+    if not symbols:
+        raise ValueError("The active F&O cash universe is unavailable.")
+    equity = float(saved.get("start_of_day_equity_rupees", 0))
+    daily_loss = float(saved.get("max_daily_loss_rupees", 0))
+    if equity <= 0 or daily_loss <= 0 or daily_loss >= equity:
+        raise ValueError("Set valid start-of-day paper equity and a lower daily-loss limit in strategy settings.")
+    return ScannerRuntimeConfig(
+        symbol=symbols[0], symbols=symbols,
+        quantity_cap=int(saved.get("quantity", 1)),
+        start_of_day_equity=equity, max_daily_loss_rupees=daily_loss,
+        max_open_positions=int(saved.get("max_open_positions", 2)),
+        target_r_multiple=float(saved.get("target_r_multiple", 2.0)),
+        risk_per_trade_pct=float(saved.get("risk_per_trade_pct", 0.25)),
+    )
+
+
+def signal_only_risk_context():
+    raise RuntimeError("Risk context is intentionally not requested in signal-only mode.")
+
+
+def on_kotak_completed_candle(candle: Candle):
+    market_candle_store.append(candle)
+    if continuous_scanner is not None:
+        try:
+            return continuous_scanner.on_completed_candle(candle)
+        except Exception:
+            return {"event": "SCANNER_CALLBACK_ERROR", "execution_enabled": False}
+    return None
+
+
+kotak_sfeed = KotakSFeedManager(
+    lambda: kotak_sessions.client, on_candle=on_kotak_completed_candle,
+    on_tick=tick_stream_hub.publish,
+)
 signal_lifecycle_store = SQLiteSignalLifecycleStore(settings.paper_database_path)
 # A corrupt or tampered snapshot intentionally prevents startup rather than
 # silently resetting signal deduplication state.
@@ -73,6 +114,8 @@ signal_lifecycle = signal_lifecycle_store.load()
 @app.on_event("shutdown")
 async def stop_kotak_sfeed_on_shutdown():
     await kotak_sfeed.stop()
+    if continuous_scanner is not None:
+        continuous_scanner.stop()
 
 
 def require_local_request(request: Request):
@@ -919,14 +962,43 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
     require_local_request(request)
     if not kotak_sessions.connected:
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before starting the market feed.")
+    global continuous_scanner, scanner_start_note
     try:
         instruments = kotak_catalog.resolve_keys(payload.keys)
-        await kotak_sfeed.start(instruments)
+        required = {item.key for item in kotak_catalog.fno_cash_instruments()}
+        selected = {f"{item.exchange}:{item.token}" for item in instruments}
+        if required and required.issubset(selected):
+            scanner_candle_store.clear()
+            for item in kotak_catalog.fno_cash_instruments():
+                history = market_candle_store.get(item.instrument.symbol)
+                if history:
+                    scanner_candle_store.extend(list(history))
+            candidate_scanner = ContinuousPaperScanner(
+                history=scanner_candle_store, quality=market_quality_store,
+                broker=paper_broker, config_provider=scanner_runtime_config,
+                risk_context_provider=signal_only_risk_context,
+            )
+            candidate_scanner.start_signal_only()
+            continuous_scanner = candidate_scanner
+            scanner_start_note = "Signal-only scanner started; quality refresh remains manual."
+        else:
+            continuous_scanner = None
+            scanner_start_note = "Feed started, but scanner requires the complete active F&O cash universe."
+        try:
+            await kotak_sfeed.start(instruments)
+        except Exception:
+            if continuous_scanner is not None:
+                continuous_scanner.stop()
+                continuous_scanner = None
+            raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"started": True, "subscribed_instruments": len(instruments),
+            "scanner_running": bool(continuous_scanner and continuous_scanner.status().get("running")),
+            "scanner_execution_mode": "SIGNAL_ONLY" if continuous_scanner else None,
+            "scanner_note": scanner_start_note, "orders_placed": 0,
             "market_data_only": True, "live_execution_enabled": False}
 
 
@@ -934,13 +1006,17 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
 async def stop_kotak_feed(request: Request):
     require_local_request(request)
     await kotak_sfeed.stop()
-    return {"stopped": True, "live_execution_enabled": False}
+    if continuous_scanner is not None:
+        continuous_scanner.stop()
+    return {"stopped": True, "scanner_stopped": True, "live_execution_enabled": False}
 
 
 @app.post("/api/kotak/disconnect")
 async def kotak_disconnect(request: Request):
     require_local_request(request)
     await kotak_sfeed.stop()
+    if continuous_scanner is not None:
+        continuous_scanner.stop()
     kotak_sessions.disconnect()
     return {"connected": False, "message": "Kotak session cleared from VM-VMS memory."}
 
@@ -1056,6 +1132,25 @@ def scan_market_universe(request: Request):
         "passed_count": len(passed),
         "candidates": passed, "selection_required": True,
         "orders_placed": 0, "execution_mode": "PAPER",
+        "live_execution_enabled": False,
+    }
+
+
+@app.get("/api/strategy/continuous-status")
+def continuous_scanner_status(request: Request):
+    require_local_request(request)
+    feed = kotak_sfeed.status()
+    scanner = continuous_scanner.status() if continuous_scanner is not None else None
+    return {
+        "scanner_running": bool(scanner and scanner.get("running")),
+        "scanner_connected": False,
+        "scanner_execution_mode": scanner.get("execution_mode") if scanner else None,
+        "scanner": scanner,
+        "feed_connected": bool(feed.get("connected")),
+        "feed_stale": bool(feed.get("stale")),
+        "note": scanner_start_note,
+        "quality_refresh_automated": False,
+        "orders_placed": 0,
         "live_execution_enabled": False,
     }
 
