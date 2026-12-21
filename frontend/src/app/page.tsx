@@ -183,7 +183,7 @@ export default function DashboardPage() {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       socket?.close();
     };
-  }, [feed?.connected]);
+  }, [status?.market_feed?.connected]);
 
   useEffect(() => {
     let active = true;
