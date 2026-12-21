@@ -66,7 +66,7 @@ class KotakInstrumentCatalog:
         if not 1 <= limit <= 500:
             raise ValueError("Catalogue result limit must be between 1 and 500")
         normalized = query.strip().upper()
-        if kind not in {"ALL", "EQUITY", "INDEX_OPTION"}:
+        if kind not in {"ALL", "EQUITY", "INDEX_OPTION", "STOCK_OPTION"}:
             raise ValueError("Unsupported instrument catalogue filter")
         found = []
         for key, item in self._items.items():
@@ -77,6 +77,23 @@ class KotakInstrumentCatalog:
                 continue
             found.append(CatalogItem(key, item))
         return sorted(found, key=lambda x: (x.instrument.kind.value, x.instrument.symbol))[:limit]
+
+    def fno_stock_universe(self) -> list[dict[str, int | str]]:
+        """Return distinct stock underlyings backed by active NSE OPTSTK contracts."""
+        counts: dict[str, int] = {}
+        for item in self._items.values():
+            if (
+                item.active
+                and item.exchange == "NFO"
+                and item.kind is InstrumentKind.STOCK_OPTION
+                and item.underlying
+                and item.expiry is not None
+            ):
+                counts[item.underlying] = counts.get(item.underlying, 0) + 1
+        return [
+            {"symbol": symbol, "active_option_contracts": counts[symbol]}
+            for symbol in sorted(counts)
+        ]
 
     def resolve_keys(self, keys: list[str]) -> list[Instrument]:
         """Resolve UI selections by unique exchange:token catalogue keys."""
