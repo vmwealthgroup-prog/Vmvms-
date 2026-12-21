@@ -23,6 +23,8 @@ def test_rejects_invalid_precision(precision):
         parse_instrument_rows([row(precision=precision, dticksize="5")])
 
 def test_accepts_integer_lot_size_and_valid_precision():
-    result = parse_instrument_rows([row(lot_size="25", precision="2", dticksize="5")])
+    values = row(lot_size="25", precision="2", dticksize="5")
+    values.pop("tick_size")  # Kotak scaled field is authoritative here.
+    result = parse_instrument_rows([values])
     assert result[0].lot_size == 25
     assert result[0].tick_size == 0.05
