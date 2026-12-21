@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 import ipaddress
 import logging
 
@@ -21,6 +22,7 @@ from backend.app.market_data.volume_baseline import calculate_relative_volume
 from backend.app.market_data.nse_bhavcopy import average_actual_turnover
 from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
+from backend.app.strategy.config_store import StrategyConfigStore
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -45,6 +47,7 @@ kotak_sfeed = KotakSFeedManager(
 )
 kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
+strategy_config_store = StrategyConfigStore(settings.paper_database_path)
 
 
 @app.on_event("shutdown")
@@ -93,6 +96,31 @@ class NSETurnoverInput(BaseModel):
     to_date: date
     series: str = Field(default="EQ", min_length=1, max_length=8)
     minimum_sessions: int = Field(default=10, ge=1, le=31)
+
+
+class StrategyConfigInput(BaseModel):
+    instrument_type: Literal["STOCK", "INDEX", "INDEX_OPTIONS"]
+    instrument_key: str = Field(min_length=1, max_length=256)
+    strategy: Literal["momentum_pullback"] = "momentum_pullback"
+    timeframe: Literal["5m"] = "5m"
+    quantity: int = Field(default=1, ge=1, le=100000)
+    stop_loss_pct: float = Field(default=1.0, gt=0, le=20)
+    target_r_multiple: float = Field(default=2.0, ge=1, le=20)
+    trailing_stop_enabled: bool = True
+    trading_start: str = Field(default="09:30", pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
+    trading_end: str = Field(default="15:00", pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
+    max_daily_loss_rupees: float = Field(default=1000, gt=0, le=100000000)
+    max_open_positions: int = Field(default=2, ge=1, le=20)
+    execution_destination: Literal["PAPER", "BROKER"] = "PAPER"
+    auto_trade_enabled: bool = False
+
+    @model_validator(mode="after")
+    def paper_only_until_scanner_release(self):
+        if self.trading_start >= self.trading_end:
+            raise ValueError("trading_start must be earlier than trading_end")
+        if self.auto_trade_enabled:
+            raise ValueError("Auto Trade activation is unavailable until continuous scanner and paper orchestration are released")
+        return self
 
 
 class CandleInput(BaseModel):
@@ -493,6 +521,35 @@ def validate_market_data(payload: list[CandleInput]):
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"valid": True, "candles": len(candles)}
+
+
+@app.get("/api/strategy/config")
+def get_strategy_config(request: Request):
+    require_local_request(request)
+    return {
+        "configured": strategy_config_store.get() is not None,
+        "config": strategy_config_store.get(),
+        "auto_trade_available": False,
+        "scanner_connected": False,
+        "live_execution_enabled": False,
+    }
+
+
+@app.put("/api/strategy/config")
+def save_strategy_config(payload: StrategyConfigInput, request: Request):
+    require_local_request(request)
+    try:
+        saved = strategy_config_store.save(payload.model_dump())
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Strategy configuration could not be saved.") from exc
+    return {
+        "saved": True,
+        "config": saved,
+        "auto_trade_available": False,
+        "scanner_connected": False,
+        "live_execution_enabled": False,
+        "message": "Configuration saved. Auto Trade remains disabled until the continuous scanner, quality gates and paper orchestration are connected and validated.",
+    }
 
 
 @app.post("/api/paper/pause")
