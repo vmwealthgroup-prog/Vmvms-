@@ -212,3 +212,13 @@ def test_kotak_daily_history_endpoint_requires_connection_and_local_client(monke
         "/api/kotak/history/daily", json=payload
     )
     assert remote.status_code == 403
+
+def test_app_paper_broker_uses_durable_sqlite_store_and_starts_paused():
+    from backend.app.execution.journal import SQLitePaperOrderStore
+
+    assert isinstance(main.paper_broker.order_store, SQLitePaperOrderStore)
+    assert main.paper_broker.entries_paused is True
+    assert main.settings.trading_mode == "PAPER"
+    assert main.settings.live_trading_enabled is False
+    assert main.settings.live_order_adapter_enabled is False
+    assert main.settings.allow_live is False
