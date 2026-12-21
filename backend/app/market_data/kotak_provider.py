@@ -1,6 +1,6 @@
 """Kotak Neo market-data adapter. No broker order methods are exposed."""
 from __future__ import annotations
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlparse
@@ -23,7 +23,12 @@ class KotakNeoMarketData:
         return cls(NeoAPI(consumer_key=consumer_key.strip(), environment="prod"))
 
     def fetch_historical_5m(self, *, exchange_segment: str, instrument_token: str,
-                            from_date: date, to_date: date, symbol: str) -> list[Candle]:
+                            from_date: date, to_date: date, symbol: str,
+                            as_of: datetime | None = None) -> list[Candle]:
+        """Fetch completed 5-minute OHLCV bars; discard the still-forming interval."""
+        reference = as_of or datetime.now(timezone.utc)
+        if not isinstance(reference, datetime) or reference.tzinfo is None or reference.utcoffset() is None:
+            raise ValueError("as_of must be a timezone-aware datetime")
         if exchange_segment not in {"nse_cm", "nse_fo", "bse_cm", "bse_fo"}:
             raise ValueError("Unsupported Kotak historical-data exchange segment")
         if not instrument_token or not instrument_token.strip():
@@ -43,10 +48,17 @@ class KotakNeoMarketData:
             if not isinstance(row, (list, tuple)) or len(row) < 6:
                 raise ValueError(f"Malformed Kotak candle row at index {index}")
             timestamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                raise ValueError(f"Kotak candle timestamp at index {index} must be timezone-aware")
+            # Kotak timestamps identify the candle's start. Do not expose a
+            # candle to indicators until its full five-minute interval elapsed.
+            if timestamp + timedelta(minutes=5) > reference:
+                continue
             candles.append(Candle(symbol=symbol, timestamp=timestamp, open=float(row[1]),
                 high=float(row[2]), low=float(row[3]), close=float(row[4]),
                 volume=float(row[5]), timeframe="5m", complete=True))
-        validate_candle_batch(candles)
+        if candles:
+            validate_candle_batch(candles)
         return candles
 
     def fetch_historical_daily(self, *, exchange_segment: str, instrument_token: str,
