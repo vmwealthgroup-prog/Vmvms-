@@ -15,6 +15,7 @@ from backend.app.market_data.kotak_auth import KotakSessionManager
 from backend.app.market_data.kotak_provider import KotakNeoMarketData
 from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
 from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
+from backend.app.market_data.volume_baseline import calculate_relative_volume
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -160,6 +161,39 @@ def market_history_candles(symbol: str, limit: int = 300):
             }
             for item in candles
         ],
+    }
+
+
+@app.get("/api/market-data/quality/rvol")
+def market_relative_volume(symbol: str, lookback_sessions: int = 20, minimum_sessions: int = 10):
+    """Return session-matched RVOL for the latest completed 5m candle, if warmed."""
+    try:
+        candles = market_candle_store.get(symbol)
+        result = calculate_relative_volume(
+            candles,
+            lookback_sessions=lookback_sessions,
+            minimum_sessions=minimum_sessions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "symbol": symbol,
+        "available": result is not None,
+        "rvol": result.rvol if result else None,
+        "observed_at": result.observed_at.isoformat() if result else None,
+        "current_volume": result.current_volume if result else None,
+        "baseline_average_volume": result.baseline_average_volume if result else None,
+        "sessions_used": result.sessions_used if result else 0,
+        "lookback_sessions": lookback_sessions,
+        "minimum_sessions": minimum_sessions,
+        "average_turnover": None,
+        "quality_ready": False,
+        "scanner_connected": False,
+        "message": (
+            "RVOL is based on matching 5-minute slots from prior sessions. "
+            "Average turnover remains unavailable, so scanner eligibility stays disabled."
+        ),
+        "live_execution_enabled": False,
     }
 
 
