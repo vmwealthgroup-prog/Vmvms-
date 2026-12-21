@@ -158,6 +158,8 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             raise ValueError(f"Invalid numeric instrument field for {symbol}") from exc
         if lot_size <= 0 or tick_size <= 0 or (strike is not None and strike < 0):
             raise ValueError(f"Invalid lot size, tick size or strike for {symbol}")
+        if kind is InstrumentKind.INDEX_OPTION and (strike is None or strike <= 0):
+            raise ValueError(f"Index option {symbol} must have a positive strike")
         expiry = None
         if row.get("expiry"):
             expiry = _parse_expiry(row["expiry"])
