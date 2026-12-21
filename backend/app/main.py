@@ -115,6 +115,18 @@ class KotakFiveMinuteHistoryInput(BaseModel):
     to_date: date
 
 
+class KotakFiveMinuteHistoryBatchInput(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=50)
+    from_date: date
+    to_date: date
+
+    @model_validator(mode="after")
+    def unique_keys(self):
+        if len(set(self.keys)) != len(self.keys):
+            raise ValueError("Duplicate instrument keys are not allowed.")
+        return self
+
+
 class StrategyConfigInput(BaseModel):
     instrument_type: Literal["STOCK", "INDEX", "INDEX_OPTIONS"]
     instrument_key: str = Field(min_length=1, max_length=256)
@@ -500,6 +512,51 @@ def fetch_kotak_five_minute_history(payload: KotakFiveMinuteHistoryInput, reques
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Kotak 5-minute history request failed. Check the session and retry.") from exc
+
+
+@app.post("/api/kotak/history/5m/batch")
+def fetch_kotak_five_minute_history_batch(payload: KotakFiveMinuteHistoryBatchInput, request: Request):
+    """Warm up to 50 selected NSE cash histories sequentially; report partial outcomes."""
+    require_local_request(request)
+    if not kotak_sessions.connected or kotak_sessions.client is None:
+        raise HTTPException(status_code=409, detail="Connect Kotak Neo before fetching 5-minute history.")
+    if payload.to_date < payload.from_date or (payload.to_date - payload.from_date).days > 30:
+        raise HTTPException(status_code=422, detail="5-minute history range must be within 30 calendar days.")
+    try:
+        instruments = kotak_catalog.resolve_keys(payload.keys)
+        if len(instruments) != len(payload.keys):
+            raise ValueError("Every selected instrument key must resolve uniquely.")
+        if any(item.kind.value != "EQUITY" or item.exchange != "NSE" for item in instruments):
+            raise ValueError("Batch history warm-up supports NSE cash equities only.")
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    provider = KotakNeoMarketData(kotak_sessions.client)
+    results = []
+    for instrument in instruments:
+        existing = market_candle_store.get(instrument.symbol)
+        if existing:
+            results.append({"symbol": instrument.symbol, "status": "skipped_existing_history",
+                            "loaded": 0, "total_candles": len(existing),
+                            "warm": market_candle_store.is_warm(instrument.symbol)})
+            continue
+        try:
+            candles = provider.fetch_historical_5m(exchange_segment="nse_cm", instrument_token=instrument.token,
+                from_date=payload.from_date, to_date=payload.to_date, symbol=instrument.symbol)
+            loaded = market_candle_store.extend(candles) if candles else 0
+            total = len(market_candle_store.get(instrument.symbol))
+            results.append({"symbol": instrument.symbol,
+                "status": "ready" if total >= 201 else ("no_data" if total == 0 else "insufficient_history"),
+                "loaded": loaded, "total_candles": total, "warm": market_candle_store.is_warm(instrument.symbol),
+                "latest_candle_at": market_candle_store.get(instrument.symbol)[-1].timestamp.isoformat() if total else None})
+        except Exception:
+            results.append({"symbol": instrument.symbol, "status": "failed", "loaded": 0,
+                "total_candles": 0, "warm": False,
+                "message": "History request failed; verify Kotak data access and retry this stock."})
+    return {"source": "kotak_historical_5m", "requested": len(instruments),
+        "ready": sum(1 for item in results if item.get("warm")),
+        "failed": sum(1 for item in results if item["status"] == "failed"),
+        "results": results, "sequential": True, "synthetic_candles": False,
+        "scanner_enabled": False, "live_execution_enabled": False}
 
 
 @app.post("/api/kotak/history/daily")
