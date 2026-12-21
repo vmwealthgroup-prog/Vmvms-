@@ -92,6 +92,7 @@ class KotakSFeedManager:
         self._ws: Any | None = None
         self._state = "stopped"
         self._selected_count = 0
+        self._selected_symbols: tuple[str, ...] = ()
         self._connected_at: datetime | None = None
         self._last_message_at: datetime | None = None
         self._last_candle_at: datetime | None = None
@@ -106,6 +107,7 @@ class KotakSFeedManager:
         selected = _validated_instruments(instruments, self._max_instruments)
         self._aggregator.flush()
         self._selected_count = len(selected)
+        self._selected_symbols = tuple(item.symbol for item in selected)
         self._connected_at = None
         self._last_message_at = None
         self._last_candle_at = None
@@ -235,6 +237,7 @@ class KotakSFeedManager:
             "connected": connected,
             "stale": bool(connected and age is not None and age > self._stale_after_seconds),
             "subscribed_instruments": self._selected_count,
+            "subscribed_symbols": list(self._selected_symbols),
             "last_message_at": self._last_message_at.isoformat() if self._last_message_at else None,
             "last_candle_at": self._last_candle_at.isoformat() if self._last_candle_at else None,
             "last_error_type": self._last_error_type,
