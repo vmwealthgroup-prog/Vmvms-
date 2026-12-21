@@ -213,6 +213,21 @@ def resolve_index_option(
         and item.expiry >= as_of
         and not (exclude_expiry_day and item.expiry == as_of)
     ]
+    for item in candidates:
+        if (
+            not item.symbol.strip()
+            or not item.underlying
+            or not item.underlying.strip()
+            or item.strike is None
+            or not isfinite(item.strike)
+            or item.strike <= 0
+            or not isinstance(item.lot_size, int)
+            or isinstance(item.lot_size, bool)
+            or item.lot_size <= 0
+            or not isfinite(item.tick_size)
+            or item.tick_size <= 0
+        ):
+            raise ValueError(f"Invalid option contract in instrument universe: {item.symbol!r}")
     if not candidates:
         raise LookupError(f"No eligible {underlying} {right.value} contracts in instrument master")
     nearest_expiry = min(item.expiry for item in candidates if item.expiry is not None)
