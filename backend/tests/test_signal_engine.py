@@ -53,3 +53,55 @@ def test_signal_engine_rejects_incomplete_candle():
     )
     with pytest.raises(ValueError, match="Incomplete"):
         evaluate_momentum_pullback(candles, rvol=3)
+
+
+def test_signal_engine_rejects_bullish_setup_below_ema200(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.signal_engine as engine
+
+    candles = make_candles()
+    impulse, pullback, prior, latest = candles[-4:]
+    candles[-4] = Candle(
+        impulse.symbol, impulse.timestamp, 129.0, 130.0, 128.0, 129.5, 200
+    )
+    candles[-3] = Candle(
+        pullback.symbol, pullback.timestamp, 129.0, 130.0, 127.0, 128.0, 100
+    )
+    candles[-2] = Candle(
+        prior.symbol, prior.timestamp, 128.0, 129.0, 127.5, 128.5, 110
+    )
+    candles[-1] = Candle(
+        latest.symbol, latest.timestamp, 128.5, 132.0, 128.0, 131.0, 150
+    )
+    monkeypatch.setattr(engine, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=131.0, vwap=120.0, ema9=129.0, ema20=125.0,
+        ema200=140.0, atr14=2.0,
+    ))
+    assert evaluate_momentum_pullback(candles, rvol=3.0) is None
+
+
+def test_signal_engine_accepts_bullish_setup_above_ema200(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.signal_engine as engine
+
+    candles = make_candles()
+    impulse, pullback, prior, latest = candles[-4:]
+    candles[-4] = Candle(
+        impulse.symbol, impulse.timestamp, 129.0, 130.0, 128.0, 129.5, 200
+    )
+    candles[-3] = Candle(
+        pullback.symbol, pullback.timestamp, 129.0, 130.0, 127.0, 128.0, 100
+    )
+    candles[-2] = Candle(
+        prior.symbol, prior.timestamp, 128.0, 129.0, 127.5, 128.5, 110
+    )
+    candles[-1] = Candle(
+        latest.symbol, latest.timestamp, 128.5, 132.0, 128.0, 131.0, 150
+    )
+    monkeypatch.setattr(engine, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=131.0, vwap=120.0, ema9=129.0, ema20=125.0,
+        ema200=128.0, atr14=2.0,
+    ))
+    signal = evaluate_momentum_pullback(candles, rvol=3.0)
+    assert signal is not None
+    assert signal.side.value == "BUY"
