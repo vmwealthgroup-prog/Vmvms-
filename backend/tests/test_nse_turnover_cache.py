@@ -41,3 +41,41 @@ def test_cache_expires_entries(monkeypatch):
     clock[0] = 106.0
     assert cache.get("ABC", "EQ", start, end) is None
     assert len(cache) == 0
+
+
+def test_cache_rejects_mismatched_symbol_and_out_of_range_rows():
+    import pytest
+
+    cache = NSETurnoverCache()
+    start, end = date(2026, 12, 1), date(2026, 12, 2)
+    with pytest.raises(ValueError, match="identity"):
+        cache.put("ABC", "EQ", start, end, [
+            NSEEquityTurnover("XYZ", "EQ", start, 100, 1000.0)
+        ])
+    with pytest.raises(ValueError, match="outside"):
+        cache.put("ABC", "EQ", start, end, [row(date(2026, 12, 3))])
+    assert len(cache) == 0
+
+
+def test_cache_rejects_duplicate_dates_and_invalid_turnover():
+    import pytest
+
+    cache = NSETurnoverCache()
+    start, end = date(2026, 12, 1), date(2026, 12, 2)
+    with pytest.raises(ValueError, match="duplicate"):
+        cache.put("ABC", "EQ", start, end, [row(start), row(start)])
+    with pytest.raises(ValueError, match="positive"):
+        cache.put("ABC", "EQ", start, end, [
+            NSEEquityTurnover("ABC", "EQ", start, 10, 0.0)
+        ])
+    assert len(cache) == 0
+
+
+def test_cache_rejects_invalid_date_range_and_nonfinite_ttl():
+    import pytest
+
+    with pytest.raises(ValueError, match="finite positive"):
+        NSETurnoverCache(ttl_seconds=float("inf"))
+    cache = NSETurnoverCache()
+    with pytest.raises(ValueError, match="on or after"):
+        cache.get("ABC", "EQ", date(2026, 12, 2), date(2026, 12, 1))
