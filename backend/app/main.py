@@ -113,7 +113,7 @@ class StrategyConfigInput(BaseModel):
     trading_start: str = Field(default="09:30", pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
     trading_end: str = Field(default="15:00", pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
     start_of_day_equity_rupees: float = Field(default=0, ge=0, le=1000000000)
-    risk_per_trade_pct: float = Field(default=0.25, gt=0, le=5)
+    risk_per_trade_pct: float = Field(default=0.25, gt=0, le=1)
     max_daily_loss_rupees: float = Field(default=1000, gt=0, le=100000000)
     max_open_positions: int = Field(default=2, ge=1, le=20)
     execution_destination: Literal["PAPER", "BROKER"] = "PAPER"
