@@ -99,3 +99,29 @@ def test_scanner_runtime_config_accepts_dashboard_risk_per_trade():
         risk_per_trade_pct=0.5,
     )
     valid.validate()
+
+
+
+def test_duplicate_completed_candle_is_not_evaluated_twice():
+    scanner = make_scanner()
+    scanner.start()
+    item = candle(0)
+    assert scanner.on_completed_candle(item) is None
+    assert scanner.on_completed_candle(item) is None
+    assert len(scanner.history.get("RELIANCE")) == 1
+    assert scanner.status()["candles"] == 0
+
+
+def test_conflicting_candle_does_not_escape_and_break_feed_callback():
+    scanner = make_scanner()
+    scanner.start()
+    item = candle(0)
+    scanner.on_completed_candle(item)
+    conflicting = Candle(
+        item.symbol, item.timestamp, item.open, item.high + 1,
+        item.low, item.close, item.volume,
+    )
+    result = scanner.on_completed_candle(conflicting)
+    assert result["event"] == "CANDLE_REJECTED"
+    assert scanner.status()["running"] is True
+    assert len(scanner.history.get("RELIANCE")) == 1
