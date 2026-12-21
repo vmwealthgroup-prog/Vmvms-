@@ -10,6 +10,7 @@ from backend.app.config import get_settings
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
 from backend.app.market_data.models import Candle, validate_candle_batch
+from backend.app.market_data.history_store import CandleHistoryStore
 from backend.app.market_data.kotak_auth import KotakSessionManager
 from backend.app.market_data.kotak_provider import KotakNeoMarketData
 from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
@@ -31,7 +32,10 @@ def create_kotak_client(consumer_key: str):
 
 
 kotak_sessions = KotakSessionManager(create_kotak_client)
-kotak_sfeed = KotakSFeedManager(lambda: kotak_sessions.client)
+market_candle_store = CandleHistoryStore()
+kotak_sfeed = KotakSFeedManager(
+    lambda: kotak_sessions.client, on_candle=market_candle_store.append
+)
 kotak_catalog = KotakInstrumentCatalog()
 
 
@@ -98,6 +102,60 @@ def status():
         "manual_order_api_enabled": False, "resume_api_enabled": False,
         "kotak_connected": kotak_sessions.connected,
         "market_feed": kotak_sfeed.status(),
+        "market_history": {
+            "symbols": len(market_candle_store.symbols()),
+            "warm_symbols": sum(
+                1 for symbol in market_candle_store.symbols()
+                if market_candle_store.is_warm(symbol)
+            ),
+            "minimum_warmup_candles": 201,
+            "scanner_connected": False,
+        },
+    }
+
+
+@app.get("/api/market-data/history/status")
+def market_history_status():
+    symbols = market_candle_store.symbols()
+    return {
+        "minimum_warmup_candles": 201,
+        "scanner_connected": False,
+        "symbols": [
+            {
+                "symbol": symbol,
+                "candles": len(market_candle_store.get(symbol)),
+                "warm": market_candle_store.is_warm(symbol),
+                "latest_candle_at": (
+                    market_candle_store.get(symbol)[-1].timestamp.isoformat()
+                    if market_candle_store.get(symbol) else None
+                ),
+            }
+            for symbol in symbols
+        ],
+    }
+
+
+@app.get("/api/market-data/candles")
+def market_history_candles(symbol: str, limit: int = 300):
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 2000")
+    try:
+        candles = market_candle_store.get(symbol, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "symbol": symbol,
+        "count": len(candles),
+        "warm": market_candle_store.is_warm(symbol),
+        "candles": [
+            {
+                "timestamp": item.timestamp.isoformat(),
+                "open": item.open, "high": item.high, "low": item.low,
+                "close": item.close, "volume": item.volume,
+                "timeframe": item.timeframe, "complete": item.complete,
+            }
+            for item in candles
+        ],
     }
 
 
