@@ -746,7 +746,8 @@ def scan_market_universe(request: Request):
     require_local_request(request)
     if kotak_catalog.count == 0:
         raise HTTPException(status_code=409, detail="Refresh the Kotak instrument master first.")
-    instruments = kotak_catalog.search(kind="EQUITY", limit=500)
+    fno_universe = kotak_catalog.fno_stock_universe()
+    instruments = kotak_catalog.fno_cash_instruments()
     histories = {}
     quality = {}
     instrument_by_symbol = {}
@@ -786,7 +787,10 @@ def scan_market_universe(request: Request):
         })
     return {
         "scanned_at": datetime.now().astimezone().isoformat(),
-        "universe_size": len(instruments), "data_ready_count": len(histories),
+        "universe_size": len(fno_universe),
+        "cash_data_supported_count": len(instruments),
+        "unmapped_fno_count": len(fno_universe) - len(instruments),
+        "data_ready_count": len(histories),
         "not_ready_count": not_ready, "passed_count": len(passed),
         "candidates": passed, "selection_required": True,
         "orders_placed": 0, "execution_mode": "PAPER",
