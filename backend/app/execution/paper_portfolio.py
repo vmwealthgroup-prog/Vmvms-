@@ -5,13 +5,16 @@ from backend.app.execution.positions import (
     ExecutionMode, Position, PositionBook, PortfolioSnapshot,
 )
 from backend.app.execution.protocol import OrderSide
+from backend.app.execution.reconciliation import (
+    ReconciliationReport, reconcile_paper_state,
+)
 
 
 class PaperPortfolio:
     """Paper portfolio with optional order/fill recovery after process restart.
 
-    Use one SQLitePaperOrderStore instance for atomic paper order/fill writes
-    and recovery. The legacy fill-only journal remains supported.
+    Durable order stores are reconciled before fills are replayed. Any integrity
+    issue fails initialization closed; the caller must inspect and repair state.
     """
 
     def __init__(
@@ -27,14 +30,33 @@ class PaperPortfolio:
         self.broker = broker or PaperBroker(order_store=order_store)
         self.book = book or PositionBook()
         self.journal = order_store or journal
+        self.reconciliation_report: ReconciliationReport | None = None
+        if order_store is not None:
+            self.reconciliation_report = reconcile_paper_state(
+                order_store.load_orders(), order_store.load_fills()
+            )
+            if not self.reconciliation_report.healthy:
+                details = "; ".join(
+                    f"{issue.code}: {issue.message}"
+                    for issue in self.reconciliation_report.issues
+                )
+                raise RuntimeError(
+                    "Paper state reconciliation failed; entries must remain paused. "
+                    + details
+                )
         if self.journal is not None:
             for fill in self.journal.load_fills():
                 self.book.apply_fill(fill)
 
-    def submit(self, symbol: str, side: OrderSide, quantity: int, limit_price: float | None = None) -> PaperOrder:
+    def submit(
+        self, symbol: str, side: OrderSide, quantity: int,
+        limit_price: float | None = None,
+    ) -> PaperOrder:
         return self.broker.submit(symbol, side, quantity, limit_price)
 
-    def fill_order(self, order_id: str, fill_price: float, quantity: int | None = None) -> Position:
+    def fill_order(
+        self, order_id: str, fill_price: float, quantity: int | None = None,
+    ) -> Position:
         fill = self.broker.fill_order(order_id, fill_price, quantity)
         if self.journal is not None and self.order_store is None:
             self.journal.append(fill)
