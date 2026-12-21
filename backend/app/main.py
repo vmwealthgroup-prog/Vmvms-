@@ -23,7 +23,8 @@ from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
-paper_broker = PaperBroker(settings.trading_mode)
+paper_order_store = SQLitePaperOrderStore(settings.paper_database_path)
+paper_broker = PaperBroker(settings.trading_mode, order_store=paper_order_store)
 if settings.global_kill_switch:
     paper_broker.pause_entries()
 
