@@ -54,7 +54,7 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <label>Instrument type</label><select id="riskInstrumentType"><option value="STOCK">Stock</option><option value="INDEX">Index</option><option value="INDEX_OPTIONS">Index options</option></select>
 <label>Selected instrument key (from instrument catalogue)</label><input id="riskInstrumentKey" placeholder="Select a catalogue key">
 <label>Starting paper equity (₹)</label><input id="riskEquity" type="number" min="1" step="0.01" placeholder="Enter your paper capital">
-<label>Risk per trade (%)</label><input id="riskPerTrade" type="number" min="0.01" max="5" step="0.01" value="0.25">
+<label>Risk per trade (%)</label><input id="riskPerTrade" type="number" min="0.01" max="1" step="0.01" value="0.25">
 <label>Maximum daily loss (₹)</label><input id="riskDailyLoss" type="number" min="1" step="0.01" value="1000">
 <label>Maximum open positions</label><input id="riskMaxPositions" type="number" min="1" max="20" step="1" value="2">
 <label>Quantity per trade</label><input id="riskQuantity" type="number" min="1" max="100000" step="1" value="1">
