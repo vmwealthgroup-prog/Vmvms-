@@ -106,3 +106,46 @@ def test_pipeline_validates_risk_config_even_without_signals():
             broker=broker, risk_config=invalid_config,
         )
     assert broker.list_orders() == []
+
+
+
+def test_pipeline_counts_pending_entries_against_open_position_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    candles = make_candles()
+    steps = [
+        SimpleNamespace(candle=candles[-1], history=tuple(candles))
+        for _ in range(3)
+    ]
+    monkeypatch.setattr(
+        paper_pipeline, "replay_completed_candles", lambda _candles: iter(steps)
+    )
+    symbols = iter(["AAA", "BBB", "CCC"])
+
+    def multi_symbol_signal(history, *, rvol, minimum_rvol):
+        last = history[-1]
+        return StrategySignal(
+            next(symbols), SignalSide.BUY, last.timestamp.isoformat(),
+            110, 100, rvol, "test",
+        )
+
+    monkeypatch.setattr(
+        paper_pipeline, "evaluate_momentum_pullback", multi_symbol_signal
+    )
+    broker = PaperBroker()
+    result = paper_pipeline.run_paper_replay(
+        candles,
+        rvol_by_timestamp={candles[-1].timestamp.isoformat(): 3},
+        start_of_day_equity=1_000_000,
+        broker=broker,
+        risk_context=RiskContext(
+            start_of_day_equity=1_000_000, kill_switch_active=False
+        ),
+        risk_config=RiskConfig(max_open_positions=1),
+    )
+    assert result.orders_submitted == 1
+    assert len(broker.list_orders()) == 1
+    assert [event.event for event in result.events] == [
+        "PAPER_ORDER_PENDING", "RISK_REJECTED", "RISK_REJECTED"
+    ]
+    assert "maximum open positions" in result.events[1].reason.lower()
