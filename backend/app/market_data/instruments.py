@@ -200,8 +200,13 @@ def resolve_index_option(
     exclude_expiry_day: bool = True,
 ) -> OptionContract:
     """Select nearest non-expired expiry and nearest one-strike-ITM contract."""
-    if not isfinite(spot_price) or spot_price <= 0:
-        raise ValueError("Spot price must be finite and positive")
+    if (
+        not isinstance(spot_price, (int, float))
+        or isinstance(spot_price, bool)
+        or not isfinite(spot_price)
+        or spot_price <= 0
+    ):
+        raise ValueError("Spot price must be a finite positive number")
     candidates = [
         item for item in instruments
         if item.active
