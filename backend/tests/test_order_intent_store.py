@@ -60,11 +60,11 @@ def test_terminal_intent_cannot_be_reopened(tmp_path):
         store.set_state("rejected", IntentState.SUBMITTED)
 
 
-@pytest.mark.parametrize("request", [
+@pytest.mark.parametrize("payload", [
     {},
     {"symbol": "INFY", "price": float("nan")},
 ])
-def test_invalid_request_payload_is_rejected(tmp_path, request):
+def test_invalid_request_payload_is_rejected(tmp_path, payload):
     store = SQLiteOrderIntentStore(tmp_path / "orders.sqlite3")
     with pytest.raises(ValueError):
-        store.claim("bad-request", request)
+        store.claim("bad-request", payload)
