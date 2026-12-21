@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -61,9 +62,15 @@ def test_reconciliation_detects_fill_identity_mismatch(tmp_path):
     portfolio.fill_order(order.order_id, 100.0, quantity=2)
 
     with sqlite3.connect(database) as connection:
-        connection.execute(
-            "UPDATE execution_fills SET symbol = 'WRONG' WHERE order_id = ?",
+        row = connection.execute(
+            "SELECT fill_id, payload FROM execution_fills WHERE order_id = ?",
             (order.order_id,),
+        ).fetchone()
+        payload = json.loads(row[1])
+        payload["symbol"] = "WRONG"
+        connection.execute(
+            "UPDATE execution_fills SET payload = ? WHERE fill_id = ?",
+            (json.dumps(payload, sort_keys=True, separators=(",", ":")), row[0]),
         )
 
     report = reconcile_paper_state(
