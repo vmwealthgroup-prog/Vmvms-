@@ -99,3 +99,26 @@ def test_parses_kotak_scrip_master_native_columns():
     assert parsed[1].tick_size == 0.05
     assert parsed[1].lot_size == 65
     assert parsed[1].expiry is not None
+
+
+
+@pytest.mark.parametrize("expiry", ["0", "-1", "1801094400.5", "999999999999999999999999999"])
+def test_rejects_invalid_kotak_expiry_epoch(expiry):
+    invalid = [{
+        "pSymbol": "98765", "pExchSeg": "nse_fo", "pInstType": "OPTIDX",
+        "pSymbolName": "NIFTY", "pTrdSymbol": "NIFTY27JAN27000CE",
+        "pOptionType": "CE", "lExpiryDate": expiry, "dStrikePrice;": "2700000",
+        "dTickSize ": "5", "lLotSize ": "65", "lPrecision ": "2",
+    }]
+    with pytest.raises(ValueError):
+        parse_instrument_rows(invalid)
+
+
+@pytest.mark.parametrize("spot_price", [float("nan"), float("inf"), 0, -1])
+def test_option_resolver_rejects_non_finite_or_non_positive_spot(spot_price):
+    with pytest.raises(ValueError, match="finite and positive"):
+        resolve_index_option(
+            parse_instrument_rows(rows()), underlying="NIFTY",
+            spot_price=spot_price, right=OptionRight.CE,
+            as_of=date(2026, 12, 20),
+        )
