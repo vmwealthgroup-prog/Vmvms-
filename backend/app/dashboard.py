@@ -49,7 +49,17 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <div class="status" id="feedStatus">Feed: stopped</div>
 </div>
 <div class="card">
-<h2>4. Strategy & Risk Management</h2>
+<h2>4. Stock Scanner & Selection</h2>
+<p class="muted">Scan NSE cash stocks using completed 5-minute candles and fresh Kotak/NSE quality inputs. Only stocks passing every scan gate appear below. Select stocks manually; scanning never places orders.</p>
+<button class="primary" id="runStockScan">Scan NSE Stocks</button>
+<button class="secondary" id="selectAllScan">Select All</button>
+<button class="secondary" id="clearScanSelection">Clear Selection</button>
+<div class="status" id="scanStatus">Scanner: not run</div>
+<div id="scanResults" class="status">Run a scan after loading history and refreshing market quality for your stock universe.</div>
+<div class="status" id="scanSelection">Selected stocks: none</div>
+</div>
+<div class="card">
+<h2>5. Strategy & Risk Management</h2>
 <p class="muted">Enter and save your own paper-trading risk limits here. These settings are stored by the local VM-VMS backend and are not sent to Kotak. Saving settings does not start auto trading.</p>
 <label>Instrument type</label><select id="riskInstrumentType"><option value="STOCK">Stock</option><option value="INDEX">Index</option><option value="INDEX_OPTIONS">Index options</option></select>
 <label>Selected instrument key (from instrument catalogue)</label><input id="riskInstrumentKey" placeholder="Select a catalogue key">
@@ -72,7 +82,7 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <div class="status" id="qualityStatus">Quality: unavailable until history and NSE turnover are ready</div>
 <button class="primary" id="saveRisk">Save Risk Management Settings</button>
 <div class="status" id="riskStatus">Risk settings: not loaded</div>
-<p class="muted warning">Risk values are user-entered. Broker execution is locked and remains OFF. Start Paper Auto Trade is not enabled until scanner/data/risk orchestration is fully connected.</p>
+<p class="muted warning">Risk values are user-entered. Broker execution is locked and remains OFF. Paper auto-trading remains disabled; stock selection does not submit orders.</p>
 </div>
 <p class="muted warning">Security: credentials are sent only to this local VM-VMS backend, held in process memory only as needed for the session, and never written to browser storage or application logs. Do not expose this local dashboard publicly. Remote dashboard access requires authenticated HTTPS deployment first.</p>
 </main>
@@ -139,6 +149,37 @@ async function refreshFeed(){
  try{const f=await (await fetch("/api/kotak/feed/status")).json();$("feedStatus").textContent="Feed: "+f.state+" | "+f.subscribed_instruments+" instruments | stale: "+f.stale;}
  catch(e){$("feedStatus").textContent="Feed status unavailable";}
 }
+
+let scanCandidates=[];
+let selectedScanKeys=new Set();
+function renderScanSelection(){
+ const selected=scanCandidates.filter(x=>selectedScanKeys.has(x.key));
+ $("scanSelection").textContent="Selected stocks ("+selected.length+"): "+(selected.map(x=>x.symbol).join(", ")||"none");
+}
+function renderScanResults(){
+ const root=$("scanResults");root.innerHTML="";
+ if(!scanCandidates.length){root.textContent="No stocks passed the scan. Check history warm-up and refresh live market quality.";renderScanSelection();return;}
+ const table=document.createElement("table");table.style.width="100%";table.style.borderCollapse="collapse";
+ const head=document.createElement("tr");
+ ["Select","Stock","Direction","Score","LTP","RVOL","Daily move"].forEach(t=>{const th=document.createElement("th");th.textContent=t;th.style.textAlign="left";th.style.padding="8px 4px";head.appendChild(th);});table.appendChild(head);
+ scanCandidates.forEach(item=>{
+  const tr=document.createElement("tr"),selectCell=document.createElement("td"),cb=document.createElement("input");
+  cb.type="checkbox";cb.checked=selectedScanKeys.has(item.key);cb.style.width="auto";
+  cb.onchange=()=>{if(cb.checked)selectedScanKeys.add(item.key);else selectedScanKeys.delete(item.key);renderScanSelection();};
+  selectCell.appendChild(cb);tr.appendChild(selectCell);
+  [item.symbol,item.direction||"—",String(item.score),Number(item.last_price).toFixed(2),Number(item.rvol).toFixed(2),Number(item.daily_move_pct).toFixed(2)+"%"].forEach(value=>{const td=document.createElement("td");td.textContent=value;td.style.padding="8px 4px";tr.appendChild(td);});
+  tr.title=(item.reasons||[]).join(" · ");table.appendChild(tr);
+ });
+ root.appendChild(table);renderScanSelection();
+}
+$("runStockScan").onclick=async()=>{
+ $("scanStatus").textContent="Scanner: checking eligible NSE stocks…";
+ try{const data=await post("/api/strategy/scan");scanCandidates=data.candidates||[];selectedScanKeys.clear();renderScanResults();
+ $("scanStatus").textContent="Scan complete · "+data.passed_count+" passed · "+data.data_ready_count+" data-ready · "+data.not_ready_count+" awaiting history/quality · "+data.universe_size+" catalogue stocks";
+ }catch(e){scanCandidates=[];selectedScanKeys.clear();renderScanResults();$("scanStatus").textContent="Scanner: "+e.message;}
+};
+$("selectAllScan").onclick=()=>{scanCandidates.forEach(x=>selectedScanKeys.add(x.key));renderScanResults();};
+$("clearScanSelection").onclick=()=>{selectedScanKeys.clear();renderScanResults();};
 function setRiskStatus(message,good=false){$("riskStatus").textContent="Risk settings: "+message;$("riskStatus").className="status "+(good?"ok":"");}
 function riskPayload(){
  return {
