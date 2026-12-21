@@ -49,3 +49,42 @@ def test_journal_is_idempotent_and_rejects_fill_id_collision(tmp_path):
     assert journal.load_fills() == [fill]
     with pytest.raises(ValueError, match="different journal data"):
         journal.append(replace(fill, price=1501))
+
+
+def test_fill_journal_rejects_invalid_fill_values_before_persisting(tmp_path):
+    from dataclasses import replace
+    import pytest
+    from backend.app.execution.positions import ExecutionFill, ExecutionMode
+
+    journal = SQLiteFillJournal(tmp_path / "validated-fills.sqlite3")
+    valid = ExecutionFill(
+        fill_id="valid-1", order_id="order-1", symbol="INFY",
+        side=OrderSide.BUY, quantity=2, price=1500,
+        execution_mode=ExecutionMode.PAPER,
+    )
+    invalid_fills = [
+        replace(valid, quantity=True),
+        replace(valid, price=float("nan")),
+        replace(valid, price=float("inf")),
+        replace(valid, multiplier=0),
+        replace(valid, fill_id=" "),
+    ]
+    for invalid in invalid_fills:
+        with pytest.raises(ValueError):
+            journal.append(invalid)
+    assert journal.count() == 0
+
+
+def test_paper_order_store_rejects_live_execution_fill(tmp_path):
+    import pytest
+    from backend.app.execution.journal import SQLitePaperOrderStore
+    from backend.app.execution.positions import ExecutionFill, ExecutionMode
+
+    store = SQLitePaperOrderStore(tmp_path / "paper-only.sqlite3")
+    fill = ExecutionFill(
+        fill_id="live-1", order_id="order-1", symbol="INFY",
+        side=OrderSide.BUY, quantity=1, price=1500,
+        execution_mode=ExecutionMode.LIVE,
+    )
+    with pytest.raises(ValueError, match="non-paper"):
+        store.record_fill(object(), fill)
