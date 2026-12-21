@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.paper_broker import PaperBroker, OrderSide
 from backend.app.market_data.history_store import CandleHistoryStore
 from backend.app.market_data.models import Candle
 from backend.app.market_data.quality import MarketQualitySnapshot, MarketQualityStore
@@ -130,9 +130,7 @@ def test_conflicting_candle_does_not_escape_and_break_feed_callback():
 
 def test_pending_paper_orders_count_toward_position_limit_and_block_same_symbol():
     broker = PaperBroker()
-    broker.submit("RELIANCE", __import__(
-        "backend.app.execution.paper_broker", fromlist=["OrderSide"]
-    ).OrderSide.BUY, 1, limit_price=100)
+    broker.submit("RELIANCE", OrderSide.BUY, 1, limit_price=100)
     scanner = make_scanner(broker)
     base = RiskContext(start_of_day_equity=100000, kill_switch_active=False)
     effective = scanner._risk_context_with_pending_orders(base, "RELIANCE")
@@ -142,7 +140,6 @@ def test_pending_paper_orders_count_toward_position_limit_and_block_same_symbol(
 
 def test_pending_orders_for_other_symbols_still_consume_global_position_capacity():
     broker = PaperBroker()
-    from backend.app.execution.paper_broker import OrderSide
     broker.submit("TCS", OrderSide.BUY, 1, limit_price=100)
     broker.submit("INFY", OrderSide.BUY, 1, limit_price=100)
     scanner = make_scanner(broker)
