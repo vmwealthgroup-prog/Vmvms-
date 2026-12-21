@@ -39,9 +39,11 @@ class PaperProtectiveExitManager:
             raise ValueError("A PaperPortfolio is required")
         self.portfolio = portfolio
         self._protections: dict[str, ProtectiveExit] = {}
+        durable_journal = portfolio.order_store or portfolio.journal
         self._database_path = (
-            portfolio.order_store.database_path
-            if portfolio.order_store is not None else None
+            durable_journal.database_path
+            if durable_journal is not None
+            and hasattr(durable_journal, "database_path") else None
         )
         if self._database_path is not None:
             self._initialize_store()
