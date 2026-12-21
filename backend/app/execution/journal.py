@@ -158,10 +158,13 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
             )
 
     def record_fill(self, order: object, fill: ExecutionFill) -> None:
-        """Atomically persist updated order state and its fill event."""
+        """Atomically persist a fill only if its order version is still current."""
         payload = self._payload(fill)
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         with self._connect() as connection:
+            # Serialize writers before reading the order version. This prevents
+            # two stale broker instances from both filling the same remaining qty.
+            connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT payload FROM execution_fills WHERE fill_id = ?",
                 (fill.fill_id,),
@@ -170,6 +173,30 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
                 if existing[0] != encoded:
                     raise ValueError("Fill ID already exists with different journal data")
                 raise ValueError("Fill event already recorded")
+
+            current = connection.execute(
+                """
+                SELECT symbol, side, quantity, filled_quantity, status
+                FROM paper_orders WHERE order_id = ?
+                """,
+                (order.order_id,),
+            ).fetchone()
+            if current is None:
+                raise ValueError("Cannot record a fill for an order missing from durable storage")
+            previous_filled = order.filled_quantity - fill.quantity
+            if (
+                current[0] != order.symbol
+                or current[1] != order.side.value
+                or current[2] != order.quantity
+                or current[3] != previous_filled
+                or fill.order_id != order.order_id
+                or fill.symbol != order.symbol
+                or fill.side is not order.side
+                or fill.quantity <= 0
+                or order.filled_quantity > order.quantity
+            ):
+                raise ValueError("Stale or inconsistent paper order update; reload before filling")
+
             connection.execute(
                 """
                 INSERT INTO execution_fills
@@ -183,18 +210,19 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
                     fill.multiplier, encoded,
                 ),
             )
-            connection.execute(
+            updated = connection.execute(
                 """
-                INSERT INTO paper_orders
-                (order_id, symbol, side, quantity, limit_price, status,
-                 filled_quantity, average_fill_price)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(order_id) DO UPDATE SET
-                    status=excluded.status, filled_quantity=excluded.filled_quantity,
-                    average_fill_price=excluded.average_fill_price
+                UPDATE paper_orders
+                SET status = ?, filled_quantity = ?, average_fill_price = ?
+                WHERE order_id = ? AND filled_quantity = ?
                 """,
-                self._order_values(order),
+                (
+                    order.status.value, order.filled_quantity,
+                    order.average_fill_price, order.order_id, previous_filled,
+                ),
             )
+            if updated.rowcount != 1:
+                raise ValueError("Paper order changed during fill; reload before retrying")
 
     def load_orders(self) -> list[object]:
         from backend.app.execution.models import OrderStatus
