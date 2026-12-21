@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from math import isfinite
 from uuid import uuid4
 
-from backend.app.execution.models import OrderStatus
+from backend.app.execution.journal import SQLitePaperOrderStore\nfrom backend.app.execution.models import OrderStatus
 from backend.app.execution.positions import ExecutionFill, ExecutionMode
 from backend.app.execution.protocol import OrderSide
 
