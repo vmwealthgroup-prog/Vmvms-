@@ -124,3 +124,45 @@ def test_cash_universe_malformed_inputs_fail_closed(history_value, quality_value
     assert results[0].eligible is False
     assert results[0].score == 0
     assert "Input/data validation failed" in results[0].rejections[0]
+
+
+def test_cash_scanner_requires_ema200_trend_alignment(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.scanner as scanner
+
+    monkeypatch.setattr(scanner, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=130.0, vwap=120.0, ema9=129.0, ema20=125.0,
+        ema200=140.0, atr14=2.0,
+    ))
+    direction, _, _, _ = scanner._direction_and_structure(
+        history(), 3.0, ScannerConfig()
+    )
+    assert direction is None
+
+
+def test_cash_scanner_allows_long_only_above_ema200(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.scanner as scanner
+
+    monkeypatch.setattr(scanner, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=130.0, vwap=120.0, ema9=129.0, ema20=125.0,
+        ema200=128.0, atr14=2.0,
+    ))
+    direction, _, _, _ = scanner._direction_and_structure(
+        history(), 3.0, ScannerConfig()
+    )
+    assert direction == "LONG"
+
+
+def test_cash_scanner_rejects_short_above_ema200(monkeypatch):
+    from types import SimpleNamespace
+    import backend.app.strategy.scanner as scanner
+
+    monkeypatch.setattr(scanner, "calculate_snapshot", lambda _: SimpleNamespace(
+        close=100.0, vwap=110.0, ema9=101.0, ema20=105.0,
+        ema200=95.0, atr14=2.0,
+    ))
+    direction, _, _, _ = scanner._direction_and_structure(
+        history(), 3.0, ScannerConfig()
+    )
+    assert direction is None
