@@ -52,8 +52,8 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 </div>
 <div class="card">
 <h2>4. Stock Scanner & Selection</h2>
-<p class="muted">Scan NSE cash stocks using completed 5-minute candles and fresh Kotak/NSE quality inputs. Only stocks passing every scan gate appear below. Select stocks manually; scanning never places orders.</p>
-<button class="primary" id="runStockScan">Scan NSE Stocks</button>
+<p class="muted">Scan active NSE F&O stock underlyings using their uniquely mapped NSE cash instruments, completed 5-minute candles and fresh Kotak/NSE quality inputs. Only stocks passing every scan gate appear below. Select stocks manually; scanning never places orders.</p>
+<button class="primary" id="runStockScan">Scan F&O Stocks</button>
 <button class="secondary" id="selectAllScan">Select All</button>
 <button class="secondary" id="clearScanSelection">Clear Selection</button>
 <div class="status" id="scanStatus">Scanner: not run</div>
