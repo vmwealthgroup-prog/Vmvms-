@@ -9,9 +9,6 @@ from __future__ import annotations
 from datetime import date
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
-import csv
-import io
-
 import httpx
 
 from backend.app.market_data.nse_bhavcopy import NSEEquityTurnover, parse_nse_cm_bhavcopy
@@ -45,8 +42,8 @@ def parse_bhavcopy_archive(payload: bytes, *, symbol: str, series: str = "EQ") -
             member = files[0]
             if member.file_size > MAX_CSV_BYTES or member.file_size < 1:
                 raise ValueError("NSE bhavcopy CSV has an invalid size")
-            if member.filename.lower().endswith((".zip", ".exe", ".sh", ".py")):
-                raise ValueError("NSE bhavcopy archive contains an unsupported member")
+            if not member.filename.lower().endswith(".csv"):
+                raise ValueError("NSE bhavcopy archive member must be a CSV file")
             with archive.open(member) as stream:
                 raw = stream.read(MAX_CSV_BYTES + 1)
             if len(raw) > MAX_CSV_BYTES:
@@ -80,13 +77,20 @@ class NSEBhavcopyDownloader:
             self._client.close()
 
     def fetch_day(self, trade_date: date, *, symbol: str, series: str = "EQ") -> list[NSEEquityTurnover]:
-        response = self._client.get(nse_bhavcopy_url(trade_date))
-        if response.status_code == 404:
-            return []
-        if response.status_code in (403, 429):
-            raise RuntimeError(f"NSE bhavcopy request was blocked or rate-limited ({response.status_code})")
-        response.raise_for_status()
-        return parse_bhavcopy_archive(response.content, symbol=symbol, series=series)
+        with self._client.stream("GET", nse_bhavcopy_url(trade_date)) as response:
+            if response.status_code == 404:
+                return []
+            if response.status_code in (403, 429):
+                raise RuntimeError(
+                    f"NSE bhavcopy request was blocked or rate-limited ({response.status_code})"
+                )
+            response.raise_for_status()
+            chunks = bytearray()
+            for chunk in response.iter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > MAX_ARCHIVE_BYTES:
+                    raise ValueError("NSE bhavcopy archive exceeds the size limit")
+        return parse_bhavcopy_archive(bytes(chunks), symbol=symbol, series=series)
 
     def fetch_range(
         self, from_date: date, to_date: date, *, symbol: str, series: str = "EQ"
