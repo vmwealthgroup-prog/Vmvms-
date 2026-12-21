@@ -16,6 +16,9 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 .primary{background:#60a5fa;color:#06111f}.secondary{background:#26364c;color:#e5edf8}
 .status{padding:12px;border-radius:8px;background:#0a1422;margin-top:14px;font-size:14px}
 .warning{color:#fbbf24}.ok{color:#86efac}.hidden{display:none}
+.modal-backdrop{position:fixed;inset:0;background:#000b18;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
+.modal{width:min(100%,480px);background:#101827;border:1px solid #35465d;border-radius:14px;padding:22px;box-shadow:0 20px 60px #0009}
+.modal-actions{display:flex;gap:10px;flex-wrap:wrap}.modal-actions button{margin:8px 0 0}.mode-paper{background:#14532d;color:#dcfce7}.mode-live{background:#4c1d1d;color:#fecaca}.modal-note{background:#0a1422;border-radius:8px;padding:12px;margin-top:14px;font-size:13px;line-height:1.5}
 </style></head>
 <body><main class="wrap">
 <h1>VM-VMS 1.0 — Kotak Neo</h1>
@@ -95,6 +98,19 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 </div>
 <p class="muted warning">Security: credentials are sent only to this local VM-VMS backend, held in process memory only as needed for the session, and never written to browser storage or application logs. Do not expose this local dashboard publicly. Remote dashboard access requires authenticated HTTPS deployment first.</p>
 </main>
+<div id="signalConfirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="signalConfirmTitle">
+ <section class="modal">
+  <h2 id="signalConfirmTitle">Confirm signal</h2>
+  <p id="signalConfirmSummary" class="muted"></p>
+  <p class="warning">Choose execution mode. No order will be sent from this popup yet.</p>
+  <div class="modal-actions">
+   <button type="button" class="mode-paper" id="choosePaper">Paper Trading</button>
+   <button type="button" class="mode-live" id="chooseLive" disabled title="Live execution is locked">Live Trading — Locked</button>
+   <button type="button" class="secondary" id="closeSignalConfirm">Cancel</button>
+  </div>
+  <div id="signalConfirmNotice" class="modal-note">Paper order submission is not released yet. Live mode requires authenticated approval and verified protective exits.</div>
+ </section>
+</div>
 <script>
 const $=id=>document.getElementById(id);
 async function post(path,body={}) {
@@ -214,17 +230,30 @@ function renderScanSelection(){
  const selected=scanCandidates.filter(x=>selectedScanKeys.has(x.key));
  $("scanSelection").textContent="Selected stocks ("+selected.length+"): "+(selected.map(x=>x.symbol).join(", ")||"none");
 }
+function openSignalConfirmation(item){
+ $("signalConfirmTitle").textContent="Confirm "+item.side+" — "+item.symbol;
+ $("signalConfirmSummary").textContent="Signal: "+item.side+" · Trigger: "+Number(item.trigger_price).toFixed(2)+" · Invalidation / proposed stop reference: "+Number(item.invalidation_price).toFixed(2)+" · RVOL: "+Number(item.rvol).toFixed(2)+" · Expires: "+(item.expires_at||"—");
+ $("signalConfirmNotice").textContent="Paper order submission is not released yet. This confirmation currently displays the signal only; it does not submit an order. Live mode remains locked until authenticated approval, risk sizing and protective exits are implemented and tested.";
+ $("signalConfirm").classList.remove("hidden");
+}
+$("closeSignalConfirm").onclick=()=>$("signalConfirm").classList.add("hidden");
+$("choosePaper").onclick=()=>$("signalConfirmNotice").textContent="Paper mode selected. Order placement is still disabled until the risk-gated signal-to-paper pipeline and protective-exit monitor are released. No order was submitted.";
 function renderSignalTable(root,items){
  root.innerHTML="";
  if(!items.length){root.textContent="No active signals.";return;}
  const table=document.createElement("table");table.style.width="100%";table.style.borderCollapse="collapse";
  const head=document.createElement("tr");
- ["Stock","Trigger","Invalidation","RVOL","Candle time","Expires"].forEach(label=>{const th=document.createElement("th");th.textContent=label;th.style.textAlign="left";th.style.padding="8px 4px";head.appendChild(th);});
+ ["Stock","Trigger","Invalidation","RVOL","Candle time","Expires","Action"].forEach(label=>{const th=document.createElement("th");th.textContent=label;th.style.textAlign="left";th.style.padding="8px 4px";head.appendChild(th);});
  table.appendChild(head);
  items.forEach(item=>{
   const row=document.createElement("tr");
   const values=[item.symbol,Number(item.trigger_price).toFixed(2),Number(item.invalidation_price).toFixed(2),Number(item.rvol).toFixed(2),item.candle_timestamp,item.expires_at];
   values.forEach(value=>{const td=document.createElement("td");td.textContent=String(value??"—");td.style.padding="8px 4px";row.appendChild(td);});
+  const action=document.createElement("td"),button=document.createElement("button");
+  button.type="button";button.textContent=item.side==="BUY"?"BUY":"SELL";
+  button.className=item.side==="BUY"?"mode-paper":"mode-live";
+  button.onclick=()=>openSignalConfirmation(item);
+  action.appendChild(button);row.appendChild(action);
   row.title=item.reason||"Validated completed 5-minute signal";
   table.appendChild(row);
  });
