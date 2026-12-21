@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from backend.app.execution.paper_broker import PaperBroker
 from backend.app.market_data.models import Candle
 from backend.app.strategy import paper_pipeline
-from backend.app.strategy.risk import RiskContext
+from backend.app.strategy.risk import RiskConfig, RiskContext
 from backend.app.strategy.signal_engine import SignalSide, StrategySignal
 
 
@@ -92,4 +92,17 @@ def test_pipeline_rejects_invalid_configuration_before_replay(monkeypatch, overr
     kwargs.update(overrides)
     with pytest.raises(ValueError):
         paper_pipeline.run_paper_replay(candles, **kwargs)
+    assert broker.list_orders() == []
+
+
+
+def test_pipeline_validates_risk_config_even_without_signals():
+    candles = make_candles()
+    broker = PaperBroker()
+    invalid_config = RiskConfig(risk_per_trade_pct=float("nan"))
+    with pytest.raises(ValueError, match="risk_per_trade_pct"):
+        paper_pipeline.run_paper_replay(
+            candles, rvol_by_timestamp={}, start_of_day_equity=1_000_000,
+            broker=broker, risk_config=invalid_config,
+        )
     assert broker.list_orders() == []
