@@ -10,11 +10,11 @@ Independent research, scanning, backtesting and paper-trading application for NS
 - Completed 5-minute candles only; no intrabar signal confirmation.
 - Volatility momentum + relative volume + first pullback.
 - Paper trading only. Live execution flags are rejected at startup.
-- No live broker order adapter or live order endpoint is included.
+- Kotak Neo market-data adapter and read-only SFeed are available; broker order placement is not implemented.
 
 ## Repository status
 
-The current implementation branch is `feature/vms-foundation`. It contains strategy documentation, the FastAPI foundation, candle validation, indicators, NSE instrument-master parsing, signal evaluation, offline replay, risk sizing, OHLC backtesting, and replay-to-paper orchestration. The pipeline creates pending in-memory paper orders only after signal and risk checks. It does not fill orders, maintain a persistent journal, connect a live market-data feed, or run a scanner scheduler. This is an early research foundation, not production-ready.
+The current implementation branch is `feature/vms-foundation`. It contains the FastAPI foundation, validated 5-minute candle processing, indicators, NSE/Kotak instrument-master parsing, signal evaluation, offline replay, risk sizing, OHLC backtesting, replay-to-paper orchestration, paper-order lifecycle and optional SQLite order/fill storage. The Kotak Neo adapter supports market-data login, instrument-master refresh, quotes/historical data and a read-only SFeed WebSocket with tick-to-completed-candle aggregation. The API currently starts the feed without wiring its candle callback into a continuous scanner or paper pipeline; there is no scanner scheduler or automatic signal-to-order loop. The app-level paper broker is initialized without a SQLite store, so its orders are in-memory unless a store is explicitly supplied by another caller. This is a research/paper-trading foundation, not production-ready.
 
 ## Run locally
 
@@ -55,7 +55,7 @@ The direct `POST /api/paper/orders` endpoint is intentionally blocked with HTTP 
 
 `backend/app/strategy/paper_pipeline.py` connects completed-candle replay, signal evaluation, position sizing/risk gates and the in-memory paper broker. The caller supplies time-of-day RVOL samples keyed by completed-candle timestamp and an explicit risk context. The default context keeps the kill switch active. Broker pause also blocks order creation.
 
-For cash equities, provide the equity candle stream. For index options, provide actual option-premium candles and the current contract lot size from the instrument master. The pipeline never converts underlying index points into option-premium prices. A submitted order remains `PENDING`; this module does not simulate fills or update open-position counts.
+For cash equities, provide the equity candle stream. For index options, provide actual option-premium candles and the current contract lot size from the instrument master. The pipeline never converts underlying index points into option-premium prices. A submitted order remains `PENDING`; this module does not simulate fills. The pipeline reserves pending-order risk during a replay run, but the caller must supply accurate portfolio/risk context between runs.
 
 ## Risk management and backtest
 
@@ -74,7 +74,7 @@ Open the local dashboard at `http://127.0.0.1:8000/`. Enter the Kotak Consumer K
 
 The connection credentials and SDK session are held in process memory only; they are not written to .env, a database, browser storage or logs. Disconnect clears the in-memory session. The credential endpoints reject non-loopback clients. Do not expose this local dashboard to the internet. Remote access requires a separately implemented authenticated HTTPS deployment. Restarting the backend clears the session and requires a new login.
 
-The Kotak adapter supports 5-minute historical OHLCV candles (maximum 30-day request window), quote snapshots batched at no more than 50 instruments per SDK request, and current scrip-master CSV URLs/downloads restricted to the official Kotak host. The SFeed WebSocket connection and tick-to-candle aggregation are the next integration step. This dashboard connection does not enable live order execution; VM-VMS remains PAPER-only.
+The Kotak adapter supports 5-minute historical OHLCV candles (maximum 30-day request window), quote snapshots batched at no more than 50 instruments per SDK request, and current scrip-master CSV URLs/downloads restricted to the official Kotak host. The SFeed WebSocket and tick-to-completed-5-minute-candle aggregation are implemented as read-only market-data components. The current API feed-start route does not connect emitted candles to a continuous scanner or paper pipeline. This dashboard connection does not enable live order execution; VM-VMS remains PAPER-only.
 
 ## Signal engine
 
@@ -88,4 +88,4 @@ The Kotak adapter supports 5-minute historical OHLCV candles (maximum 30-day req
 
 ## Safety
 
-VM-VMS 1.0 is paper-only. It must not submit orders to a broker. Live execution flags remain disabled and startup validation rejects attempts to enable them. Manual API order creation and unauthenticated resume are disabled. A pending paper order is not an executed trade.
+VM-VMS 1.0 is paper-only. It must not submit orders to a broker. `KotakLiveBroker` is a fail-closed scaffold with no order-placement SDK calls; its execution capability always reports unavailable and submit/resume raise errors. Live execution flags remain disabled and startup validation rejects attempts to enable them. Manual API order creation and unauthenticated resume are disabled. Kotak credential entry, instrument refresh, feed start/stop and disconnect routes are restricted to loopback clients. Do not expose the local dashboard/API to the internet. A pending paper order is not an executed trade. The app-level paper broker currently uses in-memory storage; persistent SQLite storage is available as an optional component but is not configured by the API application.
