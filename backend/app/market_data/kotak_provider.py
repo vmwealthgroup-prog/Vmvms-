@@ -66,6 +66,107 @@ class KotakNeoMarketData:
             results.extend(response)
         return results
 
+    @staticmethod
+    def normalize_quote(row: dict[str, Any]) -> dict[str, Any]:
+        """Normalize documented Kotak quote fields without inventing unavailable metrics."""
+        from datetime import timezone
+        from math import isfinite
+
+        if not isinstance(row, dict):
+            raise ValueError("Kotak quote row must be an object")
+
+        def number(name: str, *, required: bool = False) -> float | None:
+            raw = row.get(name)
+            if raw in (None, ""):
+                if required:
+                    raise ValueError(f"Kotak quote is missing {name}")
+                return None
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"Kotak quote {name} is malformed") from exc
+            if not isfinite(value):
+                raise ValueError(f"Kotak quote {name} must be finite")
+            return value
+
+        token = str(row.get("exchange_token") or "").strip()
+        segment = str(row.get("exchange") or "").strip()
+        if not token or not segment:
+            raise ValueError("Kotak quote instrument identity is missing")
+        ltp = number("ltp", required=True)
+        if ltp is None or ltp <= 0:
+            raise ValueError("Kotak quote LTP must be positive")
+
+        stamp_raw = row.get("lstup_time")
+        observed_at = None
+        if stamp_raw not in (None, "", "0", 0):
+            try:
+                observed_at = datetime.fromtimestamp(float(stamp_raw), tz=timezone.utc)
+            except (TypeError, ValueError, OverflowError, OSError) as exc:
+                raise ValueError("Kotak quote timestamp is invalid") from exc
+
+        depth = row.get("depth") if isinstance(row.get("depth"), dict) else {}
+        buys = depth.get("buy") if isinstance(depth.get("buy"), list) else []
+        sells = depth.get("sell") if isinstance(depth.get("sell"), list) else []
+
+        def best_price(levels: list[Any]) -> float | None:
+            if not levels:
+                return None
+            first = levels[0]
+            if not isinstance(first, dict):
+                raise ValueError("Kotak quote depth level is malformed")
+            raw = first.get("price")
+            if raw in (None, "", "0", 0):
+                return None
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Kotak quote depth price is malformed") from exc
+            if not isfinite(value) or value <= 0:
+                raise ValueError("Kotak quote depth price must be positive")
+            return value
+
+        bid, ask = best_price(buys), best_price(sells)
+        if bid is not None and ask is not None and ask < bid:
+            raise ValueError("Kotak quote best ask is below best bid")
+        volume = number("last_volume")
+        avg_price = number("avg_cost")
+        traded_value = (
+            volume * avg_price
+            if volume is not None and avg_price is not None and volume >= 0 and avg_price >= 0
+            else None
+        )
+        return {
+            "instrument_token": token,
+            "exchange_segment": segment,
+            "display_symbol": str(row.get("display_symbol") or ""),
+            "observed_at": observed_at.isoformat() if observed_at else None,
+            "ltp": ltp,
+            "daily_move_pct": number("per_change"),
+            "bid": bid,
+            "ask": ask,
+            "cumulative_volume": volume,
+            "vwap": avg_price,
+            "session_traded_value": traded_value,
+            "rvol": None,
+            "average_turnover": None,
+            "quality_ready": False,
+            "missing_quality_fields": [
+                name for name, value in (
+                    ("observed_at", observed_at),
+                    ("daily_move_pct", number("per_change")),
+                    ("bid", bid),
+                    ("ask", ask),
+                    ("rvol", None),
+                    ("average_turnover", None),
+                ) if value is None
+            ],
+        }
+
+    def fetch_normalized_quotes(self, instruments: Iterable[dict[str, str]]) -> list[dict[str, Any]]:
+        """Fetch real quotes and normalize only fields present in Kotak's response."""
+        return [self.normalize_quote(row) for row in self.fetch_quotes(instruments)]
+
     def scrip_master_urls(self) -> list[str]:
         response = self._client.scrip_master()
         urls = response.get("filesPaths") if isinstance(response, dict) else None
