@@ -154,3 +154,16 @@ def test_stop_cancels_feed_and_clears_status():
         assert ws.closed is True
 
     asyncio.run(scenario())
+
+
+
+@pytest.mark.parametrize("value", [0, -1, True, float("nan"), float("inf"), "20"])
+def test_manager_rejects_invalid_stale_threshold(value):
+    with pytest.raises(ValueError, match="stale_after_seconds"):
+        KotakSFeedManager(lambda: object(), stale_after_seconds=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 1.5, 51, "5"])
+def test_manager_rejects_invalid_subscription_limit(value):
+    with pytest.raises(ValueError, match="max_instruments"):
+        KotakSFeedManager(lambda: object(), max_instruments=value)
