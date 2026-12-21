@@ -18,7 +18,7 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 .warning{color:#fbbf24}.ok{color:#86efac}.hidden{display:none}
 .modal-backdrop{position:fixed;inset:0;background:#000b18;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
 .modal{width:min(100%,480px);background:#101827;border:1px solid #35465d;border-radius:14px;padding:22px;box-shadow:0 20px 60px #0009}
-.modal-actions{display:flex;gap:10px;flex-wrap:wrap}.modal-actions button{margin:8px 0 0}.mode-paper{background:#14532d;color:#dcfce7}.mode-live{background:#4c1d1d;color:#fecaca}.modal-note{background:#0a1422;border-radius:8px;padding:12px;margin-top:14px;font-size:13px;line-height:1.5}
+.modal-actions{display:flex;gap:10px;flex-wrap:wrap}.modal-actions button{margin:8px 0 0}.mode-paper{background:#14532d;color:#dcfce7}.mode-live{background:#4c1d1d;color:#fecaca}.modal-note{background:#0a1422;border-radius:8px;padding:12px;margin-top:14px;font-size:13px;line-height:1.5;white-space:pre-line}
 </style></head>
 <body><main class="wrap">
 <h1>VM-VMS 1.0 — Kotak Neo</h1>
@@ -246,12 +246,12 @@ $("choosePaper").onclick=async()=>{
  try{
   const preview=await post("/api/paper/signal-preview",{signal_id:pendingSignalPreview.signal_id,side:pendingSignalPreview.side});
   $("signalConfirmNotice").textContent="PAPER PREVIEW ONLY — "+preview.symbol+" "+preview.side+
-   "\\nEntry reference: "+Number(preview.entry_reference).toFixed(2)+
+   "\nEntry reference: "+Number(preview.entry_reference).toFixed(2)+
    " | Stop reference: "+Number(preview.stop_reference).toFixed(2)+
    " | Target reference: "+Number(preview.target_reference).toFixed(2)+
    " | Spread: "+Number(preview.spread_pct).toFixed(3)+"%"+
-   "\\nQuantity: not calculated. "+preview.block_reason+
-   "\\nNo order was submitted.";
+   "\nQuantity: not calculated. "+preview.block_reason+
+   "\nNo order was submitted.";
  }catch(error){
   $("signalConfirmNotice").textContent="Preview blocked: "+error.message+" No order was submitted.";
  }finally{$("choosePaper").disabled=false;}
