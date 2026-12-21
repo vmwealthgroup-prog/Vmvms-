@@ -7,6 +7,7 @@ owns one multiplexed connection, bounded subscriptions, tick normalization,
 from __future__ import annotations
 
 import asyncio
+from math import isfinite
 from datetime import datetime, timezone
 from inspect import isawaitable
 from typing import Any, Callable, Iterable
@@ -66,8 +67,19 @@ class KotakSFeedManager:
         stale_after_seconds: int = 20,
         sdk_types_factory: Callable[[], tuple[type, type]] | None = None,
     ) -> None:
-        if not 1 <= max_instruments <= MAX_FEED_INSTRUMENTS:
-            raise ValueError(f"max_instruments must be between 1 and {MAX_FEED_INSTRUMENTS}")
+        if (
+            isinstance(max_instruments, bool)
+            or not isinstance(max_instruments, int)
+            or not 1 <= max_instruments <= MAX_FEED_INSTRUMENTS
+        ):
+            raise ValueError(f"max_instruments must be an integer between 1 and {MAX_FEED_INSTRUMENTS}")
+        if (
+            isinstance(stale_after_seconds, bool)
+            or not isinstance(stale_after_seconds, (int, float))
+            or not isfinite(stale_after_seconds)
+            or stale_after_seconds <= 0
+        ):
+            raise ValueError("stale_after_seconds must be a finite positive number")
         self._client_getter = client_getter
         self._on_candle = on_candle
         self._max_instruments = max_instruments
