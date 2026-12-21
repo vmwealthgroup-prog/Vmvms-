@@ -1,4 +1,4 @@
-from backend.app.execution.paper_broker import OrderSide
+from backend.app.execution.protocol import OrderSide
 
 
 class KotakLiveBroker:
@@ -11,6 +11,7 @@ class KotakLiveBroker:
     """
 
     def __init__(self, *, enabled: bool = False, human_approved: bool = False):
+        # Configuration flags alone never authorize real-money execution.
         self._enabled = enabled
         self._human_approved = human_approved
         self._entries_paused = True
