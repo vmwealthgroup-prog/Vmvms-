@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlparse
 import httpx
-from backend.app.market_data.models import Candle, validate_candle_batch
+from backend.app.market_data.models import (Candle, DailyCandle, validate_candle_batch, validate_daily_candle_batch)
 
 class KotakNeoMarketData:
     """Market-data-only wrapper around an injected official NeoAPI client."""
@@ -47,6 +47,38 @@ class KotakNeoMarketData:
                 high=float(row[2]), low=float(row[3]), close=float(row[4]),
                 volume=float(row[5]), timeframe="5m", complete=True))
         validate_candle_batch(candles)
+        return candles
+
+    def fetch_historical_daily(self, *, exchange_segment: str, instrument_token: str,
+                               from_date: date, to_date: date, symbol: str) -> list[DailyCandle]:
+        """Fetch daily OHLCV only; Kotak's documented candle rows do not supply traded value."""
+        if exchange_segment not in {"nse_cm", "nse_fo", "bse_cm", "bse_fo"}:
+            raise ValueError("Unsupported Kotak daily-data exchange segment")
+        if not instrument_token or not instrument_token.strip():
+            raise ValueError("Instrument token is required")
+        if to_date < from_date or (to_date - from_date).days > 180:
+            raise ValueError("Kotak daily history request must cover at most 180 days")
+        response = self._client.historical_data(
+            neosymbol=f"{exchange_segment}|{instrument_token.strip()}",
+            interval="D", from_date=from_date.isoformat(), to_date=to_date.isoformat())
+        if not isinstance(response, dict) or response.get("status") != "success":
+            raise RuntimeError("Kotak daily historical-data request failed")
+        rows = (response.get("data") or {}).get("candles")
+        if not isinstance(rows, list):
+            raise ValueError("Kotak daily response has no candles array")
+        candles = []
+        for index, row in enumerate(rows):
+            if not isinstance(row, (list, tuple)) or len(row) < 6:
+                raise ValueError(f"Malformed Kotak daily candle row at index {index}")
+            try:
+                timestamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+                values = [float(row[position]) for position in range(1, 6)]
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"Malformed Kotak daily candle values at index {index}") from exc
+            candles.append(DailyCandle(symbol=symbol, timestamp=timestamp,
+                open=values[0], high=values[1], low=values[2],
+                close=values[3], volume=values[4]))
+        validate_daily_candle_batch(candles)
         return candles
 
     def fetch_quotes(self, instruments: Iterable[dict[str, str]]) -> list[dict[str, Any]]:
