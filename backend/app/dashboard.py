@@ -83,8 +83,10 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <button class="primary" id="warmHistoryBatch">Warm history for selected F&amp;O batch (up to 50)</button>
 <div class="status" id="historyStatus">History: not loaded</div>
 <div class="status" id="historyBatchStatus">Batch history: select an F&amp;O batch first</div>
-<button class="secondary" id="refreshQuality">Refresh live market quality</button>
+<button class="secondary" id="refreshQuality">Refresh live market quality (selected stock)</button>
 <div class="status" id="qualityStatus">Quality: unavailable until history and NSE turnover are ready</div>
+<button class="primary" id="refreshQualityBatch">Refresh quality for selected F&amp;O batch (up to 50)</button>
+<div class="status" id="qualityBatchStatus">Batch quality: select warmed F&amp;O stocks first</div>
 <button class="primary" id="saveRisk">Save Risk Management Settings</button>
 <div class="status" id="riskStatus">Risk settings: not loaded</div>
 <p class="muted warning">Risk values are user-entered. Broker execution is locked and remains OFF. Paper auto-trading remains disabled; stock selection does not submit orders.</p>
@@ -301,6 +303,21 @@ $("refreshQuality").onclick=async()=>{
   const result=await post("/api/market-data/quality/refresh",{key,turnover_from_date,turnover_to_date,minimum_turnover_sessions:10});
   qualityStatus("READY · RVOL "+Number(result.rvol).toFixed(2)+" · spread "+Number(result.spread_pct).toFixed(3)+"% · NSE average turnover ₹"+Number(result.average_turnover).toLocaleString("en-IN"),true);
  }catch(e){qualityStatus(e.message);}
+};
+$("refreshQualityBatch").onclick=async()=>{
+ try{
+  if(!selectedKeys.length)throw new Error("Select an F&O batch of up to 50 stocks first.");
+  const turnover_from_date=$("historyFrom").value,turnover_to_date=$("historyTo").value;
+  if(!turnover_from_date||!turnover_to_date||turnover_to_date<turnover_from_date)throw new Error("Select a valid NSE turnover date range.");
+  if((new Date(turnover_to_date+"T00:00:00")-new Date(turnover_from_date+"T00:00:00"))/86400000>180)throw new Error("Turnover baseline range cannot exceed 180 calendar days.");
+  $("qualityBatchStatus").textContent="Batch quality: refreshing "+selectedKeys.length+" stocks sequentially…";
+  const result=await post("/api/market-data/quality/refresh/batch",{keys:[...selectedKeys],turnover_from_date,turnover_to_date,minimum_turnover_sessions:10});
+  const counts=result.results.reduce((acc,item)=>{acc[item.status]=(acc[item.status]||0)+1;return acc;},{});
+  $("qualityBatchStatus").textContent="Batch quality: "+result.ready+" READY · "+(counts.not_ready||0)+" not ready · "+(counts.failed||0)+" failed. Scanner remains disabled.";
+  const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";
+  detail.textContent=result.results.map(item=>item.symbol+": "+(item.status==="ready"?"READY · RVOL "+Number(item.rvol).toFixed(2)+" · spread "+Number(item.spread_pct).toFixed(3)+"% · turnover ₹"+Number(item.average_turnover).toLocaleString("en-IN"):item.status.toUpperCase()+" · "+item.reason)).join("\n");
+  const prior=$("qualityBatchDetails");if(prior)prior.remove();detail.id="qualityBatchDetails";$("qualityBatchStatus").after(detail);
+ }catch(e){$("qualityBatchStatus").textContent="Batch quality: "+e.message;}
 };
 $("warmHistory").onclick=async()=>{
  try{
