@@ -125,3 +125,28 @@ def test_conflicting_candle_does_not_escape_and_break_feed_callback():
     assert result["event"] == "CANDLE_REJECTED"
     assert scanner.status()["running"] is True
     assert len(scanner.history.get("RELIANCE")) == 1
+
+
+
+def test_pending_paper_orders_count_toward_position_limit_and_block_same_symbol():
+    broker = PaperBroker()
+    broker.submit("RELIANCE", __import__(
+        "backend.app.execution.paper_broker", fromlist=["OrderSide"]
+    ).OrderSide.BUY, 1, limit_price=100)
+    scanner = make_scanner(broker)
+    base = RiskContext(start_of_day_equity=100000, kill_switch_active=False)
+    effective = scanner._risk_context_with_pending_orders(base, "RELIANCE")
+    assert effective.open_positions == 1
+    assert effective.already_holding_symbol is True
+
+
+def test_pending_orders_for_other_symbols_still_consume_global_position_capacity():
+    broker = PaperBroker()
+    from backend.app.execution.paper_broker import OrderSide
+    broker.submit("TCS", OrderSide.BUY, 1, limit_price=100)
+    broker.submit("INFY", OrderSide.BUY, 1, limit_price=100)
+    scanner = make_scanner(broker)
+    base = RiskContext(start_of_day_equity=100000, kill_switch_active=False)
+    effective = scanner._risk_context_with_pending_orders(base, "RELIANCE")
+    assert effective.open_positions == 2
+    assert effective.already_holding_symbol is False
