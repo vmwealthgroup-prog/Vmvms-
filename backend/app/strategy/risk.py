@@ -57,7 +57,7 @@ def _positive_integer(value: object, name: str) -> int:
     return value
 
 
-def _validate_config(config: RiskConfig) -> None:
+def validate_risk_config(config: RiskConfig) -> None:
     if not isinstance(config, RiskConfig):
         raise ValueError("config must be a RiskConfig")
     risk_pct = _finite_number(config.risk_per_trade_pct, "risk_per_trade_pct", positive=True)
@@ -115,7 +115,7 @@ def assess_trade(
     costs = _finite_number(estimated_cost_per_unit, "estimated_cost_per_unit", non_negative=True)
     lot_size = _positive_integer(lot_size, "lot_size")
     equity = _validate_context(context)
-    _validate_config(config)
+    validate_risk_config(config)
 
     if context.kill_switch_active:
         return RiskDecision(False, 0, 0, 0.0, 0.0, "Global kill switch is active")
