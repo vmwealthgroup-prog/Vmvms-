@@ -5,6 +5,7 @@ broker sessions, credentials, pending orders, cash, margin or live execution.
 """
 import json
 import sqlite3
+from math import isfinite
 from pathlib import Path
 
 from backend.app.execution.positions import ExecutionFill, ExecutionMode
@@ -42,6 +43,21 @@ class SQLiteFillJournal:
         return connection
 
     @staticmethod
+    def _validate_fill(fill: ExecutionFill) -> None:
+        if not isinstance(fill, ExecutionFill):
+            raise ValueError("A valid execution fill is required")
+        if not isinstance(fill.fill_id, str) or not fill.fill_id.strip() or not isinstance(fill.order_id, str) or not fill.order_id.strip() or not isinstance(fill.symbol, str) or not fill.symbol.strip():
+            raise ValueError("Fill ID, order ID and symbol are required")
+        if not isinstance(fill.side, OrderSide) or not isinstance(fill.execution_mode, ExecutionMode):
+            raise ValueError("Unsupported fill side or execution mode")
+        if isinstance(fill.quantity, bool) or not isinstance(fill.quantity, int) or fill.quantity <= 0:
+            raise ValueError("Fill quantity must be a positive integer")
+        if isinstance(fill.price, bool) or not isinstance(fill.price, (int, float)) or not isfinite(fill.price) or fill.price <= 0:
+            raise ValueError("Fill price must be finite and positive")
+        if isinstance(fill.multiplier, bool) or not isinstance(fill.multiplier, (int, float)) or not isfinite(fill.multiplier) or fill.multiplier <= 0:
+            raise ValueError("Fill multiplier must be finite and positive")
+
+    @staticmethod
     def _payload(fill: ExecutionFill) -> dict[str, object]:
         return {
             "fill_id": fill.fill_id,
@@ -56,6 +72,7 @@ class SQLiteFillJournal:
 
     def append(self, fill: ExecutionFill) -> bool:
         """Append once. Return False for an identical duplicate; reject ID reuse."""
+        self._validate_fill(fill)
         payload = self._payload(fill)
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         with self._connect() as connection:
@@ -160,6 +177,9 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
 
     def record_fill(self, order: object, fill: ExecutionFill) -> None:
         """Atomically persist a fill only if its order version is still current."""
+        self._validate_fill(fill)
+        if fill.execution_mode is not ExecutionMode.PAPER:
+            raise ValueError("Paper order store refuses non-paper fills")
         payload = self._payload(fill)
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         with self._connect() as connection:
