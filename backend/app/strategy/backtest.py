@@ -94,9 +94,23 @@ def simulate_trade(
     exit_bar = candles[-1]
     reason = "DATA_END"
     for bar in candles[1:]:
+        # A gap through a resting level fills at the bar open, not at the
+        # unavailable stop/target price. Intrabar ambiguity remains stop-first.
         if direction is TradeDirection.LONG:
+            if bar.open <= stop_price:
+                exit_price, exit_bar, reason = bar.open, bar, "STOP_GAP"
+                break
+            if bar.open >= target_price:
+                exit_price, exit_bar, reason = bar.open, bar, "TARGET_GAP"
+                break
             stop_hit, target_hit = bar.low <= stop_price, bar.high >= target_price
         else:
+            if bar.open >= stop_price:
+                exit_price, exit_bar, reason = bar.open, bar, "STOP_GAP"
+                break
+            if bar.open <= target_price:
+                exit_price, exit_bar, reason = bar.open, bar, "TARGET_GAP"
+                break
             stop_hit, target_hit = bar.high >= stop_price, bar.low <= target_price
         if stop_hit:
             exit_price, exit_bar, reason = stop_price, bar, "STOP"
