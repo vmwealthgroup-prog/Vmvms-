@@ -158,8 +158,9 @@ def test_scrip_master_download_rejects_redirect_to_untrusted_host(monkeypatch, t
     import httpx
 
     class Response:
-        url = "https://attacker.example/master.csv"
+        url = "https://lapi.kotaksecurities.com/master.csv"
         headers = {}
+        is_redirect = True
         def __enter__(self):
             return self
         def __exit__(self, *args):
