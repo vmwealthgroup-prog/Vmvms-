@@ -7,6 +7,7 @@ aliases; unsupported vendor formats fail closed.
 from __future__ import annotations
 
 import csv
+from math import isfinite
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -116,16 +117,26 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             raise ValueError(f"Duplicate instrument: {exchange}:{symbol}")
         seen.add(key)
         try:
-            lot_size = int(float(row.get("lot_size", "1")))
-            precision = int(float(row.get("precision", "2"))) if row.get("precision") else 2
+            lot_raw = float(row.get("lot_size", "1"))
+            precision_raw = float(row.get("precision", "2")) if row.get("precision") else 2.0
+            tick_raw = float(row.get("tick_size", "0.05"))
+            strike_raw = float(row["strike"]) if row.get("strike") else None
+            if (not all(isfinite(value) for value in
+                        (lot_raw, precision_raw, tick_raw))
+                    or (strike_raw is not None and not isfinite(strike_raw))):
+                raise ValueError("Non-finite numeric field")
+            if not lot_raw.is_integer():
+                raise ValueError("Lot size must be a whole number")
+            if not precision_raw.is_integer() or not 0 <= precision_raw <= 8:
+                raise ValueError("Precision must be an integer from 0 to 8")
+            lot_size = int(lot_raw)
+            precision = int(precision_raw)
             scale = 10 ** precision
             raw_keys = {str(k).strip().lower() for k in raw}
-            tick_raw = float(row.get("tick_size", "0.05"))
             tick_size = tick_raw / scale if "dticksize" in raw_keys else tick_raw
-            strike_raw = float(row["strike"]) if row.get("strike") else None
             strike = (strike_raw / scale if strike_raw is not None and "dstrikeprice;" in raw_keys
                       else strike_raw)
-        except ValueError as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             raise ValueError(f"Invalid numeric instrument field for {symbol}") from exc
         if lot_size <= 0 or tick_size <= 0 or (strike is not None and strike < 0):
             raise ValueError(f"Invalid lot size, tick size or strike for {symbol}")
