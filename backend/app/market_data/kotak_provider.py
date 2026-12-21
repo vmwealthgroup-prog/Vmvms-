@@ -235,7 +235,7 @@ class KotakNeoMarketData:
         total = 0
         try:
             with httpx.stream("GET", url, timeout=30.0, follow_redirects=False) as response:
-                if response.is_redirect:
+                if response.status_code in {301, 302, 303, 307, 308}:
                     raise ValueError("Kotak scrip-master redirects are not followed")
                 response.raise_for_status()
                 final_url = urlparse(str(response.url))
