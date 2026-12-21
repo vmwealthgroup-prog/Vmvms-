@@ -64,6 +64,10 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <label>Trading end (24-hour)</label><input id="riskEnd" type="time" value="15:00">
 <label><input id="riskTrailing" type="checkbox" checked style="width:auto"> Enable trailing stop</label>
 <label>Execution destination</label><select id="riskDestination"><option value="PAPER">Paper only (default)</option><option value="BROKER" disabled>Broker — locked / unavailable</option></select>
+<label>Historical warm-up start date</label><input id="historyFrom" type="date">
+<label>Historical warm-up end date</label><input id="historyTo" type="date">
+<button class="secondary" id="warmHistory">Load completed 5-minute history</button>
+<div class="status" id="historyStatus">History: not loaded</div>
 <button class="primary" id="saveRisk">Save Risk Management Settings</button>
 <div class="status" id="riskStatus">Risk settings: not loaded</div>
 <p class="muted warning">Risk values are user-entered. Broker execution is locked and remains OFF. Start Paper Auto Trade is not enabled until scanner/data/risk orchestration is fully connected.</p>
@@ -170,6 +174,22 @@ async function loadRiskConfig(){
  try{const r=await fetch("/api/strategy/config");const data=await r.json();if(!r.ok)throw new Error(data.detail||"Load failed");applyRiskConfig(data.config);setRiskStatus(data.config?"Saved settings loaded":"Enter your risk settings and save",true);}
  catch(e){setRiskStatus(e.message);}
 }
+function historyStatus(message,good=false){$("historyStatus").textContent="History: "+message;$("historyStatus").className="status "+(good?"ok":"");}
+const today=new Date();
+const isoDay=value=>{const y=value.getFullYear(),m=String(value.getMonth()+1).padStart(2,"0"),day=String(value.getDate()).padStart(2,"0");return y+"-"+m+"-"+day;};
+$("historyTo").value=isoDay(today);
+const historyStart=new Date(today);historyStart.setDate(historyStart.getDate()-30);$("historyFrom").value=isoDay(historyStart);
+$("warmHistory").onclick=async()=>{
+ try{
+  const key=$("riskInstrumentKey").value.trim();
+  if(!key)throw new Error("Enter the NSE cash instrument catalogue key first.");
+  const from_date=$("historyFrom").value,to_date=$("historyTo").value;
+  if(!from_date||!to_date||to_date<from_date)throw new Error("Select a valid history date range.");
+  if((new Date(to_date+"T00:00:00")-new Date(from_date+"T00:00:00"))/86400000>30)throw new Error("History range cannot exceed 30 calendar days.");
+  const result=await post("/api/kotak/history/5m",{key,from_date,to_date});
+  historyStatus(result.loaded+" completed candles loaded; "+result.total_candles+" total; "+(result.warm?"201-candle warm-up ready":"need at least 201 candles"),result.warm);
+ }catch(e){historyStatus(e.message);}
+};
 $("saveRisk").onclick=async()=>{
  try{
   const payload=riskPayload();
