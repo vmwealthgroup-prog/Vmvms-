@@ -104,7 +104,7 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
   <p id="signalConfirmSummary" class="muted"></p>
   <p class="warning">Choose execution mode. No order will be sent from this popup yet.</p>
   <div class="modal-actions">
-   <button type="button" class="mode-paper" id="choosePaper">Paper Trading</button>
+   <button type="button" class="mode-paper" id="choosePaper">Preview Paper Order</button>
    <button type="button" class="mode-live" id="chooseLive" disabled title="Live execution is locked">Live Trading — Locked</button>
    <button type="button" class="secondary" id="closeSignalConfirm">Cancel</button>
   </div>
@@ -230,14 +230,32 @@ function renderScanSelection(){
  const selected=scanCandidates.filter(x=>selectedScanKeys.has(x.key));
  $("scanSelection").textContent="Selected stocks ("+selected.length+"): "+(selected.map(x=>x.symbol).join(", ")||"none");
 }
+let pendingSignalPreview=null;
 function openSignalConfirmation(item){
+ pendingSignalPreview=item;
  $("signalConfirmTitle").textContent="Confirm "+item.side+" — "+item.symbol;
  $("signalConfirmSummary").textContent="Signal: "+item.side+" · Trigger: "+Number(item.trigger_price).toFixed(2)+" · Invalidation / proposed stop reference: "+Number(item.invalidation_price).toFixed(2)+" · RVOL: "+Number(item.rvol).toFixed(2)+" · Expires: "+(item.expires_at||"—");
  $("signalConfirmNotice").textContent="Paper order submission is not released yet. This confirmation currently displays the signal only; it does not submit an order. Live mode remains locked until authenticated approval, risk sizing and protective exits are implemented and tested.";
  $("signalConfirm").classList.remove("hidden");
 }
 $("closeSignalConfirm").onclick=()=>$("signalConfirm").classList.add("hidden");
-$("choosePaper").onclick=()=>$("signalConfirmNotice").textContent="Paper mode selected. Order placement is still disabled until the risk-gated signal-to-paper pipeline and protective-exit monitor are released. No order was submitted.";
+$("choosePaper").onclick=async()=>{
+ if(!pendingSignalPreview){$("signalConfirmNotice").textContent="Select an active signal first.";return;}
+ $("choosePaper").disabled=true;
+ $("signalConfirmNotice").textContent="Checking signal freshness and latest quote…";
+ try{
+  const preview=await post("/api/paper/signal-preview",{signal_id:pendingSignalPreview.signal_id,side:pendingSignalPreview.side});
+  $("signalConfirmNotice").textContent="PAPER PREVIEW ONLY — "+preview.symbol+" "+preview.side+
+   "\\nEntry reference: "+Number(preview.entry_reference).toFixed(2)+
+   " | Stop reference: "+Number(preview.stop_reference).toFixed(2)+
+   " | Target reference: "+Number(preview.target_reference).toFixed(2)+
+   " | Spread: "+Number(preview.spread_pct).toFixed(3)+"%"+
+   "\\nQuantity: not calculated. "+preview.block_reason+
+   "\\nNo order was submitted.";
+ }catch(error){
+  $("signalConfirmNotice").textContent="Preview blocked: "+error.message+" No order was submitted.";
+ }finally{$("choosePaper").disabled=false;}
+};
 function renderSignalTable(root,items){
  root.innerHTML="";
  if(!items.length){root.textContent="No active signals.";return;}
