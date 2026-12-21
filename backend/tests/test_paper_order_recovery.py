@@ -48,3 +48,49 @@ def test_order_store_rejects_invalid_order_store_combination(tmp_path):
         PaperPortfolio(broker=__import__(
             "backend.app.execution.paper_broker", fromlist=["PaperBroker"]
         ).PaperBroker(), order_store=store)
+
+
+
+def test_pending_order_can_be_cancelled_and_restored(tmp_path):
+    database = tmp_path / "paper-state.sqlite3"
+    first = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    order = first.submit("INFY", OrderSide.BUY, 10)
+
+    cancelled = first.cancel_order(order.order_id)
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.remaining_quantity == 10
+
+    restarted = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    restored = restarted.list_orders()[0]
+    assert restored.status == "CANCELLED"
+    with pytest.raises(ValueError, match="Terminal paper order"):
+        restarted.fill_order(order.order_id, 1500)
+
+
+def test_partially_filled_order_cancellation_preserves_fills(tmp_path):
+    database = tmp_path / "paper-state.sqlite3"
+    first = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    order = first.submit("RELIANCE", OrderSide.BUY, 8)
+    first.fill_order(order.order_id, 2500, quantity=3)
+
+    cancelled = first.cancel_order(order.order_id)
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.filled_quantity == 3
+    assert cancelled.remaining_quantity == 5
+
+    restarted = PaperPortfolio(order_store=SQLitePaperOrderStore(database))
+    restored = restarted.list_orders()[0]
+    assert restored.status == "CANCELLED"
+    assert restored.filled_quantity == 3
+    assert restarted.get_position("RELIANCE").signed_quantity == 3
+    with pytest.raises(ValueError, match="Terminal paper order"):
+        restarted.fill_order(order.order_id, 2510, quantity=1)
+
+
+def test_fully_filled_order_cannot_be_cancelled(tmp_path):
+    portfolio = PaperPortfolio(order_store=SQLitePaperOrderStore(tmp_path / "paper.sqlite3"))
+    order = portfolio.submit("TCS", OrderSide.BUY, 2)
+    portfolio.fill_order(order.order_id, 3000)
+
+    with pytest.raises(ValueError, match="Only pending or partially filled"):
+        portfolio.cancel_order(order.order_id)
