@@ -58,13 +58,12 @@ def test_cash_universe_missing_quality_data_fails_closed():
     assert "Input/data validation failed" in results[0].rejections[0]
 
 
-def test_scanner_config_rejects_low_threshold_only_when_used():
+def test_scanner_config_rejects_minimum_score_above_100():
     config = ScannerConfig(minimum_score=101)
-    result = scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
-                                 rvol=3, spread_pct=.1, average_turnover=10_000_000,
-                                 config=config)
-    assert result.eligible is False
-    assert "Composite score below minimum" in result.rejections
+    with pytest.raises(ValueError, match="minimum_score"):
+        scan_cash_candidate("RELIANCE", history(), daily_move_pct=4,
+                            rvol=3, spread_pct=.1, average_turnover=10_000_000,
+                            config=config)
 
 
 def test_option_scanner_requires_aligned_underlying_and_valid_contract():
