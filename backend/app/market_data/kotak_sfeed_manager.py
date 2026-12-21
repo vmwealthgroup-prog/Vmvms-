@@ -14,7 +14,7 @@ from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
 from backend.app.market_data.instruments import Instrument, InstrumentKind
-from backend.app.market_data.sfeed import FiveMinuteCandleAggregator, normalize_sfeed_tick
+from backend.app.market_data.sfeed import FiveMinuteCandleAggregator, NormalizedTick, normalize_sfeed_tick
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_FEED_INSTRUMENTS = 50
@@ -115,9 +115,12 @@ class KotakSFeedManager:
         try:
             scrip_type, token_type = self._sdk_types_factory()
             tokens = []
+            allowed_instruments: dict[tuple[str, str], Instrument] = {}
             for item in instruments:
                 segment = "nse_cm" if item.exchange == "NSE" else "nse_fo"
-                tokens.append(token_type(segment, item.token.strip()))
+                token = item.token.strip()
+                tokens.append(token_type(segment, token))
+                allowed_instruments[(segment, token)] = item
 
             # SDK-managed reconnect/re-authentication/re-subscription. Keep one
             # multiplexed socket and a deliberately small VM-VMS subscription cap.
@@ -141,6 +144,21 @@ class KotakSFeedManager:
                         continue
                     try:
                         tick = normalize_sfeed_tick(message)
+                        instrument = allowed_instruments.get(
+                            (tick.exchange_segment, tick.instrument_token)
+                        )
+                        if instrument is None:
+                            continue
+                        # Trust the selected instrument-master record, not the
+                        # display symbol supplied by an untrusted feed packet.
+                        tick = NormalizedTick(
+                            symbol=instrument.symbol,
+                            exchange_segment=tick.exchange_segment,
+                            instrument_token=tick.instrument_token,
+                            timestamp=tick.timestamp,
+                            price=tick.price,
+                            cumulative_volume=tick.cumulative_volume,
+                        )
                         completed = self._aggregator.push(tick)
                     except ValueError:
                         # Ignore malformed, timestamp-less and out-of-session packets;
