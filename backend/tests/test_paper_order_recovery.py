@@ -94,3 +94,21 @@ def test_fully_filled_order_cannot_be_cancelled(tmp_path):
 
     with pytest.raises(ValueError, match="Only pending or partially filled"):
         portfolio.cancel_order(order.order_id)
+
+
+def test_durable_order_store_rejects_duplicate_order_id_without_overwrite(tmp_path):
+    from dataclasses import replace
+    from backend.app.execution.paper_broker import PaperBroker
+
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    broker = PaperBroker(order_store=store)
+    original = broker.submit("INFY", OrderSide.BUY, 10, limit_price=1500)
+    conflicting = replace(
+        original, symbol="RELIANCE", quantity=99, limit_price=2500
+    )
+
+    with pytest.raises(ValueError, match="already exists"):
+        store.save_order(conflicting)
+
+    restored = SQLitePaperOrderStore(tmp_path / "paper.sqlite3").load_orders()
+    assert restored == [original]
