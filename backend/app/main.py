@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from typing import Literal
 import ipaddress
@@ -895,14 +895,31 @@ def scan_market_universe(request: Request):
     quality = {}
     instrument_by_symbol = {}
     not_ready = 0
+    stale_history = 0
+    missing_quality = 0
+    scan_now = datetime.now(timezone.utc)
+    max_completed_candle_age = timedelta(minutes=10)
     for item in instruments:
         instrument = item.instrument
         if instrument.exchange != "NSE":
             continue
         history = market_candle_store.get(instrument.symbol)
-        snapshot = market_quality_store.get(instrument.symbol)
-        if len(history) < 201 or snapshot is None:
+        if len(history) < 201:
             not_ready += 1
+            continue
+        latest = history[-1]
+        # Candle timestamps are interval starts. A completed 5m bar is
+        # current only for a bounded period after its interval has ended.
+        candle_end = latest.timestamp.astimezone(timezone.utc) + timedelta(minutes=5)
+        candle_age = scan_now - candle_end
+        if candle_age < timedelta(0) or candle_age > max_completed_candle_age:
+            not_ready += 1
+            stale_history += 1
+            continue
+        snapshot = market_quality_store.get(instrument.symbol, now=scan_now)
+        if snapshot is None:
+            not_ready += 1
+            missing_quality += 1
             continue
         histories[instrument.symbol] = history
         quality[instrument.symbol] = {
@@ -955,7 +972,10 @@ def scan_market_universe(request: Request):
         "cash_data_supported_count": len(instruments),
         "unmapped_fno_count": len(fno_universe) - len(instruments),
         "data_ready_count": len(histories),
-        "not_ready_count": not_ready, "passed_count": len(passed),
+        "not_ready_count": not_ready,
+        "stale_history_count": stale_history,
+        "missing_or_stale_quality_count": missing_quality,
+        "passed_count": len(passed),
         "candidates": passed, "selection_required": True,
         "orders_placed": 0, "execution_mode": "PAPER",
         "live_execution_enabled": False,
