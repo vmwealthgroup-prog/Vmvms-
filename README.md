@@ -35,6 +35,18 @@ Health check: `http://127.0.0.1:8000/api/health`
 
 Status: `http://127.0.0.1:8000/api/status`
 
+## Frontend dashboard
+
+The Next.js dashboard lives in `frontend/` and runs separately from the FastAPI backend during local development. Start the backend on port 8000, then in a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`. The Next.js development server proxies `/api/*` requests to `http://127.0.0.1:8000`; override this with `VM_VMS_API_ORIGIN` when the backend runs elsewhere. The first dashboard slice includes backend health, Kotak session/feed state, paper-storage status, safety flags and the read-only paper portfolio. Scanner and strategy screens will be added in subsequent stages only as their backend workflows become available.
+
 ## API foundation
 
 - `GET /api/health`
