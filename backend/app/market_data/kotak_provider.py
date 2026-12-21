@@ -234,7 +234,9 @@ class KotakNeoMarketData:
         temporary = path.with_name(path.name + ".part")
         total = 0
         try:
-            with httpx.stream("GET", url, timeout=30.0, follow_redirects=True) as response:
+            with httpx.stream("GET", url, timeout=30.0, follow_redirects=False) as response:
+                if response.is_redirect:
+                    raise ValueError("Kotak scrip-master redirects are not followed")
                 response.raise_for_status()
                 final_url = urlparse(str(response.url))
                 if final_url.scheme != "https" or final_url.hostname != "lapi.kotaksecurities.com":
