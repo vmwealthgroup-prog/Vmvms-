@@ -36,7 +36,7 @@ class ScannerRuntimeConfig:
 
     @property
     def selected_symbols(self) -> tuple[str, ...]:
-        """Return the bounded symbol universe, retaining legacy single-symbol config."""
+        """Return the complete selected F&O universe, retaining legacy single-symbol config."""
         return self.symbols if self.symbols is not None else (self.symbol,)
 
     def validate(self) -> None:
@@ -45,8 +45,6 @@ class ScannerRuntimeConfig:
         selected = self.selected_symbols
         if not isinstance(selected, tuple) or not selected:
             raise ValueError("scanner symbols must be a non-empty tuple")
-        if len(selected) > 50:
-            raise ValueError("scanner universe cannot exceed 50 symbols")
         if any(not isinstance(item, str) or not item.strip() for item in selected):
             raise ValueError("every scanner symbol must be a non-empty string")
         normalized = tuple(item.strip().upper() for item in selected)
