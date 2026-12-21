@@ -207,7 +207,7 @@ function renderScanResults(){
 $("runStockScan").onclick=async()=>{
  $("scanStatus").textContent="Scanner: checking eligible NSE stocks…";
  try{const data=await post("/api/strategy/scan");scanCandidates=data.candidates||[];selectedScanKeys.clear();renderScanResults();
- $("scanStatus").textContent="Scan complete · "+data.passed_count+" passed · "+data.data_ready_count+" data-ready · "+data.not_ready_count+" awaiting history/quality · "+data.universe_size+" catalogue stocks";
+ $("scanStatus").textContent="Scan complete · "+data.passed_count+" passed · "+data.data_ready_count+" data-ready · "+data.not_ready_count+" awaiting history/quality · "+data.unmapped_fno_count+" F&O stocks without unique cash token · "+data.universe_size+" active F&O stocks";
  }catch(e){scanCandidates=[];selectedScanKeys.clear();renderScanResults();$("scanStatus").textContent="Scanner: "+e.message;}
 };
 $("selectAllScan").onclick=()=>{scanCandidates.forEach(x=>selectedScanKeys.add(x.key));renderScanResults();};
