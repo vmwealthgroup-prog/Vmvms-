@@ -62,6 +62,7 @@ class KotakSFeedManager:
         self,
         client_getter: Callable[[], Any],
         on_candle: Callable[[Any], Any] | None = None,
+        on_tick: Callable[[NormalizedTick], Any] | None = None,
         *,
         max_instruments: int = MAX_FEED_INSTRUMENTS,
         stale_after_seconds: int = 20,
@@ -82,6 +83,7 @@ class KotakSFeedManager:
             raise ValueError("stale_after_seconds must be a finite positive number")
         self._client_getter = client_getter
         self._on_candle = on_candle
+        self._on_tick = on_tick
         self._max_instruments = max_instruments
         self._stale_after_seconds = stale_after_seconds
         self._sdk_types_factory = sdk_types_factory or _default_sdk_types
@@ -159,6 +161,10 @@ class KotakSFeedManager:
                             price=tick.price,
                             cumulative_volume=tick.cumulative_volume,
                         )
+                        if self._on_tick is not None:
+                            tick_result = self._on_tick(tick)
+                            if isawaitable(tick_result):
+                                await tick_result
                         completed = self._aggregator.push(tick)
                     except (TypeError, ValueError, OverflowError):
                         # Ignore malformed, timestamp-less and out-of-session packets;
