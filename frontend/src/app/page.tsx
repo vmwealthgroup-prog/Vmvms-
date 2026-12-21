@@ -115,6 +115,7 @@ export default function DashboardPage() {
   const [endTime, setEndTime] = useState("15:00");
   const [dailyLossLimit, setDailyLossLimit] = useState("1000");
   const [maxOpenPositions, setMaxOpenPositions] = useState("2");
+  const [strategySaved, setStrategySaved] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -142,6 +143,30 @@ export default function DashboardPage() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  useEffect(() => {
+    let active = true;
+    api<{ config?: Record<string, unknown> | null }>("/api/strategy/config")
+      .then(result => {
+        if (!active || !result.config) return;
+        const config = result.config;
+        if (typeof config.instrument_type === "string") setInstrumentType(config.instrument_type as typeof instrumentType);
+        if (typeof config.instrument_key === "string") setSelectedKeys([config.instrument_key]);
+        if (typeof config.strategy === "string") setStrategyName(config.strategy);
+        if (typeof config.quantity === "number") setTradeQuantity(String(config.quantity));
+        if (typeof config.stop_loss_pct === "number") setStopLossPct(String(config.stop_loss_pct));
+        if (typeof config.target_r_multiple === "number") setTargetMultiple(String(config.target_r_multiple));
+        if (typeof config.trailing_stop_enabled === "boolean") setTrailingStop(config.trailing_stop_enabled);
+        if (typeof config.trading_start === "string") setStartTime(config.trading_start);
+        if (typeof config.trading_end === "string") setEndTime(config.trading_end);
+        if (typeof config.max_daily_loss_rupees === "number") setDailyLossLimit(String(config.max_daily_loss_rupees));
+        if (typeof config.max_open_positions === "number") setMaxOpenPositions(String(config.max_open_positions));
+        if (config.execution_destination === "PAPER" || config.execution_destination === "BROKER") setExecutionMode(config.execution_destination);
+        setStrategySaved(true);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
   const notify = (kind: Toast["kind"], message: string) => setToast({ kind, message });
   const run = async (key: string, action: () => Promise<void>) => {
     setBusy(key);
@@ -158,6 +183,38 @@ export default function DashboardPage() {
   const scannerReady = Boolean(status?.market_history?.scanner_connected);
   const selectedCount = selectedKeys.length;
   const pnl = portfolio?.total_pnl ?? 0;
+
+  const saveStrategyConfig = () => run("strategy-save", async () => {
+    const instrumentKey = selectedKeys[0];
+    if (!instrumentKey) throw new Error("Select an instrument before saving the strategy.");
+    const quantity = Number(tradeQuantity);
+    const stopLoss = Number(stopLossPct);
+    const target = Number(targetMultiple);
+    const dailyLoss = Number(dailyLossLimit);
+    const positions = Number(maxOpenPositions);
+    if (![quantity, stopLoss, target, dailyLoss, positions].every(Number.isFinite)) throw new Error("All numeric strategy settings must be valid numbers.");
+    await api("/api/strategy/config", {
+      method: "PUT",
+      body: JSON.stringify({
+        instrument_type: instrumentType,
+        instrument_key: instrumentKey,
+        strategy: strategyName,
+        timeframe,
+        quantity,
+        stop_loss_pct: stopLoss,
+        target_r_multiple: target,
+        trailing_stop_enabled: trailingStop,
+        trading_start: startTime,
+        trading_end: endTime,
+        max_daily_loss_rupees: dailyLoss,
+        max_open_positions: positions,
+        execution_destination: executionMode,
+        auto_trade_enabled: false,
+      }),
+    });
+    setStrategySaved(true);
+    notify("success", "Strategy settings saved locally. Auto Trade is still disabled pending scanner release.");
+  });
 
   const searchInstruments = () => run("search", async () => {
     const result = await api<{ items?: Instrument[]; loaded?: number }>(`/api/kotak/instruments?q=${encodeURIComponent(instrumentQuery)}&kind=ALL&limit=100`);
@@ -356,9 +413,13 @@ export default function DashboardPage() {
 
           <div className="flex flex-col gap-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2 text-[10px] leading-5 text-amber-100"><ShieldCheck size={14} className="mt-0.5 shrink-0"/>{executionMode === "BROKER" ? "Broker Auto Trade is selected, but live order placement is hard-locked. The current Kotak connector is read-only." : "Paper Auto Trade is selected. The configuration can be reviewed, but the continuous scanner is not connected yet."}</div>
-            <button type="button" disabled className="shrink-0 rounded-lg bg-slate-700 px-4 py-2.5 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed">{executionMode === "BROKER" ? "Broker activation locked" : "Enable Auto Trade — awaiting scanner"}</button>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[9px] text-slate-500">{strategySaved ? "Saved configuration available" : "Not saved yet"}</span>
+              <button type="button" onClick={saveStrategyConfig} disabled={Boolean(busy) || !selectedKeys.length} className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-[10px] font-semibold text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50">{busy === "strategy-save" ? "Saving…" : "Save Strategy Settings"}</button>
+              <button type="button" disabled className="shrink-0 rounded-lg bg-slate-700 px-4 py-2.5 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed">{executionMode === "BROKER" ? "Broker activation locked" : "Enable Auto Trade — awaiting scanner"}</button>
+            </div>
           </div>
-          <p className="text-[9px] leading-4 text-slate-600">These controls currently define the intended setup only; they are not yet persisted or sent to an execution engine. No orders are placed from this panel. Scanner readiness, average-turnover validation, durable strategy configuration and broker execution must be implemented and tested before activation.</p>
+          <p className="text-[9px] leading-4 text-slate-600">Strategy settings are saved in the local SQLite database and restored when the dashboard reloads. Auto Trade remains disabled until continuous scanning, market-quality gates and risk-gated paper orchestration are connected and tested. Broker order placement remains hard-locked.</p>
         </div>
       </Section>
 
