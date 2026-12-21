@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from math import isfinite
 from typing import Literal
 import ipaddress
 import logging
@@ -1001,7 +1002,10 @@ def preview_paper_signal(payload: PaperSignalPreviewInput, request: Request):
     risk_per_unit = abs(entry_price - stop_price)
     if risk_per_unit <= 0:
         raise HTTPException(status_code=422, detail="Signal stop distance is invalid at the current quote.")
-    target_multiple = float(config.get("target_r_multiple", 2.0))
+    target_multiple = config.get("target_r_multiple", 2.0)
+    if (isinstance(target_multiple, bool) or not isinstance(target_multiple, (int, float))
+            or not isfinite(target_multiple) or target_multiple <= 0):
+        raise HTTPException(status_code=409, detail="Saved target multiple is invalid; update paper risk settings.")
     if target_multiple < settings.min_reward_risk:
         raise HTTPException(status_code=422, detail="Configured target is below the system minimum reward/risk.")
     if payload.side == "BUY":
@@ -1034,7 +1038,10 @@ def preview_paper_signal(payload: PaperSignalPreviewInput, request: Request):
         "quantity": None,
         "risk_sizing_available": False,
         "can_submit": False,
-        "block_reason": "Paper submission is locked pending authenticated approval, complete loss-streak accounting, and tested durable protective exits.",
+        "block_reason": (
+            "Paper submission is locked: global kill switch is active; authenticated approval, "
+            "complete loss-streak accounting, and tested durable protective exits are still required."
+        ),
         "live_execution_enabled": False,
     }
 
