@@ -17,7 +17,7 @@ from backend.app.market_data.instruments import Instrument, InstrumentKind
 from backend.app.market_data.sfeed import FiveMinuteCandleAggregator, NormalizedTick, normalize_sfeed_tick
 
 IST = ZoneInfo("Asia/Kolkata")
-MAX_FEED_INSTRUMENTS = 50
+MAX_FEED_INSTRUMENTS = 3000
 
 
 def _default_sdk_types():
