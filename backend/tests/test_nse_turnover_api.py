@@ -76,4 +76,5 @@ def test_nse_turnover_endpoint_rejects_invalid_date_range(monkeypatch):
         "symbol": "ABC", "from_date": "2026-12-18", "to_date": "2026-12-17",
     })
     assert response.status_code == 422
-    assert fake.closed is True
+    # Validation happens before downloader construction, so no client needs closing.
+    assert fake.closed is False
