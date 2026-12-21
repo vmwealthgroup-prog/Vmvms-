@@ -1,6 +1,9 @@
+from datetime import datetime, timezone
+
 from fastapi.testclient import TestClient
 from backend.app import main
-from backend.app.main import app, kotak_sessions
+from backend.app.main import app, kotak_sessions, market_candle_store
+from backend.app.market_data.models import Candle
 
 class FakeNeo:
     def __init__(self, consumer_key):
@@ -23,6 +26,7 @@ def factory(key):
 
 def setup_function():
     kotak_sessions.disconnect()
+    market_candle_store.clear()
     app.state.neo_clients = []
     kotak_sessions._factory = factory
 
@@ -79,3 +83,35 @@ def test_feed_status_endpoint_is_sanitized_and_paper_only():
     assert data["market_data_only"] is True
     assert data["live_execution_enabled"] is False
     assert "token" not in data
+
+
+
+def test_completed_feed_history_endpoints_report_warmup_without_scanning():
+    market_candle_store.append(Candle(
+        symbol="RELIANCE-EQ",
+        timestamp=datetime(2026, 12, 21, 3, 45, tzinfo=timezone.utc),
+        open=100, high=101, low=99, close=100.5, volume=1000,
+    ))
+    client = TestClient(app)
+    status = client.get("/api/market-data/history/status")
+    assert status.status_code == 200
+    assert status.json()["minimum_warmup_candles"] == 201
+    assert status.json()["scanner_connected"] is False
+    assert status.json()["symbols"] == [{
+        "symbol": "RELIANCE-EQ",
+        "candles": 1,
+        "warm": False,
+        "latest_candle_at": "2026-12-21T03:45:00+00:00",
+    }]
+
+    history = client.get("/api/market-data/candles", params={"symbol": "RELIANCE-EQ"})
+    assert history.status_code == 200
+    assert history.json()["count"] == 1
+    assert history.json()["candles"][0]["complete"] is True
+
+
+def test_market_history_endpoint_rejects_invalid_limit():
+    response = TestClient(app).get(
+        "/api/market-data/candles", params={"symbol": "RELIANCE-EQ", "limit": 2001}
+    )
+    assert response.status_code == 422
