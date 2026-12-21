@@ -170,7 +170,10 @@ def parse_instrument_rows(rows: Iterable[dict[str, str]]) -> list[Instrument]:
             expiry is None or strike is None or right is None or not underlying
         ):
             raise ValueError(f"Index option {symbol} lacks expiry/strike/right/underlying")
-        active = row.get("active", "true").lower() not in {"0", "false", "no", "inactive"}
+        active_text = row.get("active", "true").lower()
+        if active_text not in {"1", "true", "yes", "active", "0", "false", "no", "inactive"}:
+            raise ValueError(f"Invalid active flag for {symbol}: {active_text!r}")
+        active = active_text in {"1", "true", "yes", "active"}
         instruments.append(Instrument(
             symbol=symbol, exchange=exchange, kind=kind, underlying=underlying,
             expiry=expiry, strike=strike, option_right=right,
