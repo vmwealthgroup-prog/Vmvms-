@@ -5,6 +5,7 @@ This module only evaluates completed candles. It does not place orders.
 from dataclasses import dataclass
 from enum import StrEnum
 from collections.abc import Sequence
+from math import isfinite
 
 from backend.app.indicators.core import calculate_snapshot
 from backend.app.market_data.models import Candle, validate_candle_batch
@@ -42,8 +43,12 @@ def evaluate_momentum_pullback(
     validate_candle_batch(list(candles))
     if len({c.symbol for c in candles}) != 1:
         raise ValueError("Signal evaluation accepts one symbol at a time")
-    if rvol < 0 or minimum_rvol <= 0:
-        raise ValueError("RVOL values must be non-negative and minimum_rvol positive")
+    if (isinstance(rvol, bool) or not isinstance(rvol, (int, float))
+            or not isfinite(rvol) or rvol < 0):
+        raise ValueError("rvol must be a finite non-negative number")
+    if (isinstance(minimum_rvol, bool) or not isinstance(minimum_rvol, (int, float))
+            or not isfinite(minimum_rvol) or minimum_rvol <= 0):
+        raise ValueError("minimum_rvol must be a finite positive number")
     if len(candles) < 201:
         raise ValueError("At least 201 completed candles are required")
 
@@ -56,8 +61,6 @@ def evaluate_momentum_pullback(
     if rvol < minimum_rvol:
         return None
 
-    # Pullback volume must contract against the impulse candle. The latest
-    # confirmation must expand relative to the pullback candle.
     contracting_pullback = pullback.volume < impulse.volume
     expanding_confirmation = latest.volume > pullback.volume
     if not (contracting_pullback and expanding_confirmation):
