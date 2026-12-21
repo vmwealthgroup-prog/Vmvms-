@@ -149,3 +149,49 @@ def test_pipeline_counts_pending_entries_against_open_position_limit(monkeypatch
         "PAPER_ORDER_PENDING", "RISK_REJECTED", "RISK_REJECTED"
     ]
     assert "maximum open positions" in result.events[1].reason.lower()
+
+
+def test_pipeline_reserves_pending_order_risk_against_daily_loss_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    candles = make_candles()
+    steps = [
+        SimpleNamespace(candle=candles[-1], history=tuple(candles))
+        for _ in range(3)
+    ]
+    monkeypatch.setattr(
+        paper_pipeline, "replay_completed_candles", lambda _candles: iter(steps)
+    )
+    symbols = iter(["AAA", "BBB", "CCC"])
+
+    def multi_symbol_signal(history, *, rvol, minimum_rvol):
+        last = history[-1]
+        return StrategySignal(
+            next(symbols), SignalSide.BUY, last.timestamp.isoformat(),
+            110, 100, rvol, "test",
+        )
+
+    monkeypatch.setattr(
+        paper_pipeline, "evaluate_momentum_pullback", multi_symbol_signal
+    )
+    broker = PaperBroker()
+    result = paper_pipeline.run_paper_replay(
+        candles,
+        rvol_by_timestamp={candles[-1].timestamp.isoformat(): 3},
+        start_of_day_equity=1_000_000,
+        broker=broker,
+        risk_context=RiskContext(
+            start_of_day_equity=1_000_000, kill_switch_active=False
+        ),
+        risk_config=RiskConfig(
+            risk_per_trade_pct=0.25,
+            max_daily_loss_pct=0.3,
+            max_open_positions=5,
+        ),
+    )
+    assert result.orders_submitted == 2
+    assert len(broker.list_orders()) == 2
+    assert [event.event for event in result.events] == [
+        "PAPER_ORDER_PENDING", "PAPER_ORDER_PENDING", "RISK_REJECTED"
+    ]
+    assert "maximum daily loss" in result.events[-1].reason.lower()
