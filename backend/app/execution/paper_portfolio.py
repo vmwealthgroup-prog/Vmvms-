@@ -1,5 +1,5 @@
-"""Paper-only façade joining broker fills, durable journal and positions."""
-from backend.app.execution.journal import SQLiteFillJournal
+"""Paper-only façade joining durable broker orders, fills and positions."""
+from backend.app.execution.journal import SQLiteFillJournal, SQLitePaperOrderStore
 from backend.app.execution.paper_broker import PaperBroker, PaperOrder
 from backend.app.execution.positions import (
     ExecutionMode, Position, PositionBook, PortfolioSnapshot,
@@ -8,10 +8,10 @@ from backend.app.execution.protocol import OrderSide
 
 
 class PaperPortfolio:
-    """Paper portfolio with optional durable fill replay on process restart.
+    """Paper portfolio with optional order/fill recovery after process restart.
 
-    Pending orders remain in-memory. Only confirmed fills are journaled; cash,
-    margin and broker account balances are not represented by this service.
+    Use one SQLitePaperOrderStore instance for atomic paper order/fill writes
+    and recovery. The legacy fill-only journal remains supported.
     """
 
     def __init__(
@@ -19,10 +19,14 @@ class PaperPortfolio:
         broker: PaperBroker | None = None,
         book: PositionBook | None = None,
         journal: SQLiteFillJournal | None = None,
+        order_store: SQLitePaperOrderStore | None = None,
     ) -> None:
-        self.broker = broker or PaperBroker()
+        if broker is not None and order_store is not None:
+            raise ValueError("Pass either a broker or an order store, not both")
+        self.order_store = order_store
+        self.broker = broker or PaperBroker(order_store=order_store)
         self.book = book or PositionBook()
-        self.journal = journal
+        self.journal = order_store or journal
         if self.journal is not None:
             for fill in self.journal.load_fills():
                 self.book.apply_fill(fill)
@@ -32,7 +36,7 @@ class PaperPortfolio:
 
     def fill_order(self, order_id: str, fill_price: float, quantity: int | None = None) -> Position:
         fill = self.broker.fill_order(order_id, fill_price, quantity)
-        if self.journal is not None:
+        if self.journal is not None and self.order_store is None:
             self.journal.append(fill)
         return self.book.apply_fill(fill)
 
