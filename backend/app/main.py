@@ -252,6 +252,7 @@ def scanner_readiness(request: Request):
         if isinstance(symbol, str) and symbol.strip()
     }
     rows = []
+    cash_by_key = {candidate.key: candidate for candidate in kotak_catalog.fno_cash_instruments()}
     for item in kotak_catalog.fno_stock_universe():
         if not item.cash_instrument_key:
             rows.append({
@@ -260,11 +261,7 @@ def scanner_readiness(request: Request):
                 "reason": "No uniquely mapped active NSE cash instrument",
             })
             continue
-        cash_item = next(
-            (candidate for candidate in kotak_catalog.fno_cash_instruments()
-             if candidate.key == item.cash_instrument_key),
-            None,
-        )
+        cash_item = cash_by_key.get(item.cash_instrument_key)
         if cash_item is None:
             rows.append({
                 "symbol": item.symbol, "ready": False,
@@ -311,7 +308,7 @@ def scanner_readiness(request: Request):
         "feed_connected": bool(feed.get("connected")),
         "feed_stale": bool(feed.get("stale")),
         "feed_subscribed_count": feed.get("subscribed_instruments", 0),
-        "scanner_can_run_continuously": bool(rows) and ready == len(rows),
+        "full_universe_data_ready": bool(rows) and ready == len(rows),
         "scanner_execution_enabled": False,
         "orders_placed": 0,
         "live_execution_enabled": False,
