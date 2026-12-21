@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 import sqlite3
 
 import pytest
@@ -78,3 +79,34 @@ def test_reconciliation_detects_fill_identity_mismatch(tmp_path):
     )
     assert not report.healthy
     assert "fill_identity_mismatch" in {issue.code for issue in report.issues}
+
+
+
+def test_reconciliation_rejects_non_finite_fill_values(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=2)
+    fill = store.load_fills()[0]
+
+    report = reconcile_paper_state(
+        store.load_orders(),
+        [replace(fill, price=float("nan"))],
+    )
+
+    assert not report.healthy
+    assert "invalid_fill" in {issue.code for issue in report.issues}
+
+
+def test_reconciliation_rejects_non_finite_average_fill_price(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "paper.sqlite3")
+    portfolio = PaperPortfolio(order_store=store)
+    order = portfolio.submit("INFY", OrderSide.BUY, 5)
+    portfolio.fill_order(order.order_id, 100.0, quantity=2)
+    persisted_order = store.load_orders()[0]
+    corrupted_order = replace(persisted_order, average_fill_price=float("inf"))
+
+    report = reconcile_paper_state([corrupted_order], store.load_fills())
+
+    assert not report.healthy
+    assert "average_price_mismatch" in {issue.code for issue in report.issues}
