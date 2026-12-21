@@ -140,22 +140,23 @@ class SQLitePaperOrderStore(SQLiteFillJournal):
         )
 
     def save_order(self, order: object) -> None:
+        """Insert a new order exactly once; never overwrite an existing identity."""
         values = self._order_values(order)
         with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO paper_orders
-                (order_id, symbol, side, quantity, limit_price, status,
-                 filled_quantity, average_fill_price)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(order_id) DO UPDATE SET
-                    symbol=excluded.symbol, side=excluded.side,
-                    quantity=excluded.quantity, limit_price=excluded.limit_price,
-                    status=excluded.status, filled_quantity=excluded.filled_quantity,
-                    average_fill_price=excluded.average_fill_price
-                """,
-                values,
-            )
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO paper_orders
+                    (order_id, symbol, side, quantity, limit_price, status,
+                     filled_quantity, average_fill_price)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    values,
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    "Paper order ID already exists; existing durable order was not modified"
+                ) from exc
 
     def record_fill(self, order: object, fill: ExecutionFill) -> None:
         """Atomically persist a fill only if its order version is still current."""
