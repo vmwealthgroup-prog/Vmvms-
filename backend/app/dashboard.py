@@ -326,7 +326,7 @@ async function refreshScannerReadiness(){
   const response=await fetch("/api/scanner/readiness");
   const data=await response.json();
   if(!response.ok)throw new Error(data.detail||"Readiness check failed");
-  $("readinessStatus").textContent="Live readiness: "+data.ready_count+"/"+data.universe_count+" stocks ready · feed "+data.feed_state+(data.feed_stale?" (stale)":"")+" · "+data.not_ready_count+" blocked. Continuous scanner "+(data.scanner_can_run_continuously?"data-ready":"NOT READY")+". No orders submitted.";
+  $("readinessStatus").textContent="Live readiness: "+data.ready_count+"/"+data.universe_count+" stocks ready · feed "+data.feed_state+(data.feed_stale?" (stale)":"")+" · "+data.not_ready_count+" blocked. Continuous scanner "+(data.full_universe_data_ready?"full-universe data READY":"NOT READY")+". No orders submitted.";
   $("readinessStatus").className="status "+(data.scanner_can_run_continuously?"ok":"warning");
   const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";
   detail.textContent=data.stocks.filter(x=>!x.ready).map(x=>x.symbol+": "+(x.reasons||[x.reason||x.status]).join(", ")).join("\n")||"All mapped F&O stocks passed the current readiness checks.";
