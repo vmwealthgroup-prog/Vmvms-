@@ -32,10 +32,26 @@ class ScannerRuntimeConfig:
     target_r_multiple: float
     minimum_rvol: float = 2.0
     risk_per_trade_pct: float = 0.25
+    symbols: tuple[str, ...] | None = None
+
+    @property
+    def selected_symbols(self) -> tuple[str, ...]:
+        """Return the bounded symbol universe, retaining legacy single-symbol config."""
+        return self.symbols if self.symbols is not None else (self.symbol,)
 
     def validate(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol.strip():
             raise ValueError("scanner symbol is required")
+        selected = self.selected_symbols
+        if not isinstance(selected, tuple) or not selected:
+            raise ValueError("scanner symbols must be a non-empty tuple")
+        if len(selected) > 50:
+            raise ValueError("scanner universe cannot exceed 50 symbols")
+        if any(not isinstance(item, str) or not item.strip() for item in selected):
+            raise ValueError("every scanner symbol must be a non-empty string")
+        normalized = tuple(item.strip().upper() for item in selected)
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("scanner symbols must be unique")
         for name, value in (
             ("quantity_cap", self.quantity_cap),
             ("max_open_positions", self.max_open_positions),
@@ -186,7 +202,10 @@ class ContinuousPaperScanner:
                 return None
             self._last_processed[candle.symbol] = candle.timestamp
             self._counts["candles"] += 1
-            if candle.symbol != self.config_provider().symbol:
+            runtime_config = self.config_provider()
+            if candle.symbol.strip().upper() not in {
+                item.strip().upper() for item in runtime_config.selected_symbols
+            }:
                 return None
             candles = self.history.get(candle.symbol)
             if len(candles) < 201:
