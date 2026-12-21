@@ -48,3 +48,52 @@ def test_scrip_master_paths_are_returned_from_kotak():
 def test_scrip_master_download_rejects_non_kotak_host():
     with pytest.raises(ValueError, match="official Kotak"):
         KotakNeoMarketData.download_scrip_master("https://example.com/master.csv", "/tmp/master.csv")
+
+
+def test_normalize_quote_maps_top_of_book_and_does_not_invent_rvol():
+    row = {
+        "exchange_token": "1333", "exchange": "nse_cm",
+        "display_symbol": "HDFCBANK-EQ", "lstup_time": "1797830100",
+        "ltp": "801.60", "last_volume": "1000", "avg_cost": "800.00",
+        "per_change": "1.25",
+        "depth": {
+            "buy": [{"price": "801.50", "quantity": "10", "orders": "1"}],
+            "sell": [{"price": "801.70", "quantity": "12", "orders": "2"}],
+        },
+    }
+    quote = KotakNeoMarketData.normalize_quote(row)
+    assert quote["bid"] == 801.5
+    assert quote["ask"] == 801.7
+    assert quote["daily_move_pct"] == 1.25
+    assert quote["session_traded_value"] == 800000
+    assert quote["rvol"] is None
+    assert quote["average_turnover"] is None
+    assert quote["quality_ready"] is False
+    assert "rvol" in quote["missing_quality_fields"]
+
+
+def test_normalize_quote_fails_closed_on_invalid_identity_depth_and_ltp():
+    with pytest.raises(ValueError, match="identity"):
+        KotakNeoMarketData.normalize_quote({"ltp": "10"})
+    with pytest.raises(ValueError, match="LTP"):
+        KotakNeoMarketData.normalize_quote({
+            "exchange_token": "1", "exchange": "nse_cm", "ltp": "0"
+        })
+    with pytest.raises(ValueError, match="depth"):
+        KotakNeoMarketData.normalize_quote({
+            "exchange_token": "1", "exchange": "nse_cm", "ltp": "10",
+            "depth": {"buy": ["bad"]},
+        })
+
+
+def test_fetch_normalized_quotes_uses_real_sdk_quote_response():
+    fake = FakeKotak()
+    fake.quotes = lambda **kwargs: [{
+        "exchange_token": "1", "exchange": "nse_cm", "ltp": "10",
+        "depth": {"buy": [{"price": "9.9"}], "sell": [{"price": "10.1"}]},
+    }]
+    result = KotakNeoMarketData(fake).fetch_normalized_quotes([
+        {"instrument_token": "1", "exchange_segment": "nse_cm"}
+    ])
+    assert result[0]["bid"] == 9.9
+    assert result[0]["ask"] == 10.1
