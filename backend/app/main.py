@@ -25,6 +25,7 @@ from backend.app.market_data.nse_bhavcopy import average_actual_turnover
 from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
 from backend.app.strategy.config_store import StrategyConfigStore
+from backend.app.strategy.scanner import scan_cash_universe
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -692,6 +693,62 @@ def validate_market_data(payload: list[CandleInput]):
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"valid": True, "candles": len(candles)}
+
+
+
+
+@app.post("/api/strategy/scan")
+def scan_market_universe(request: Request):
+    """Return only eligible NSE cash stocks with fresh, validated scan inputs."""
+    require_local_request(request)
+    if kotak_catalog.count == 0:
+        raise HTTPException(status_code=409, detail="Refresh the Kotak instrument master first.")
+    instruments = kotak_catalog.search(kind="EQUITY", limit=500)
+    histories = {}
+    quality = {}
+    instrument_by_symbol = {}
+    not_ready = 0
+    for item in instruments:
+        instrument = item.instrument
+        if instrument.exchange != "NSE":
+            continue
+        history = market_candle_store.get(instrument.symbol)
+        snapshot = market_quality_store.get(instrument.symbol)
+        if len(history) < 201 or snapshot is None:
+            not_ready += 1
+            continue
+        histories[instrument.symbol] = history
+        quality[instrument.symbol] = {
+            "daily_move_pct": snapshot.daily_move_pct,
+            "rvol": snapshot.rvol,
+            "spread_pct": snapshot.spread_pct,
+            "average_turnover": snapshot.average_turnover,
+        }
+        instrument_by_symbol[instrument.symbol] = item
+    candidates = scan_cash_universe(histories, quality)
+    passed = []
+    for candidate in candidates:
+        if not candidate.eligible:
+            continue
+        item = instrument_by_symbol.get(candidate.symbol)
+        if item is None:
+            continue
+        passed.append({
+            "key": item.key, "symbol": candidate.symbol,
+            "direction": candidate.direction, "score": candidate.score,
+            "last_price": candidate.last_price,
+            "daily_move_pct": candidate.daily_move_pct,
+            "rvol": candidate.rvol, "spread_pct": candidate.spread_pct,
+            "reasons": list(candidate.reasons),
+        })
+    return {
+        "scanned_at": datetime.now().astimezone().isoformat(),
+        "universe_size": len(instruments), "data_ready_count": len(histories),
+        "not_ready_count": not_ready, "passed_count": len(passed),
+        "candidates": passed, "selection_required": True,
+        "orders_placed": 0, "execution_mode": "PAPER",
+        "live_execution_enabled": False,
+    }
 
 
 @app.get("/api/strategy/config")
