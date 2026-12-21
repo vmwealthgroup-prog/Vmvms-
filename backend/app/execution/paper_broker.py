@@ -101,8 +101,8 @@ class PaperBroker:
         The caller must supply a stable key for one confirmed user action.
         This method is paper-only and never calls a broker or network.
         """
-        if self.intent_store is None:
-            raise ValueError("Durable order intent storage is not configured")
+        if self.intent_store is None or self.order_store is None:
+            raise ValueError("Durable order and intent storage are both required")
         if self._entries_paused:
             raise ValueError("Paper entries are paused by the kill switch")
         self._validate_order(symbol, side, quantity, limit_price)
