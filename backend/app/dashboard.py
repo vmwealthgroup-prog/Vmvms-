@@ -48,6 +48,26 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <button class="secondary" id="stopFeed">Stop market feed</button>
 <div class="status" id="feedStatus">Feed: stopped</div>
 </div>
+<div class="card">
+<h2>4. Strategy & Risk Management</h2>
+<p class="muted">Enter and save your own paper-trading risk limits here. These settings are stored by the local VM-VMS backend and are not sent to Kotak. Saving settings does not start auto trading.</p>
+<label>Instrument type</label><select id="riskInstrumentType"><option value="STOCK">Stock</option><option value="INDEX">Index</option><option value="INDEX_OPTIONS">Index options</option></select>
+<label>Selected instrument key (from instrument catalogue)</label><input id="riskInstrumentKey" placeholder="Select a catalogue key">
+<label>Starting paper equity (₹)</label><input id="riskEquity" type="number" min="1" step="0.01" placeholder="Enter your paper capital">
+<label>Risk per trade (%)</label><input id="riskPerTrade" type="number" min="0.01" max="5" step="0.01" value="0.25">
+<label>Maximum daily loss (₹)</label><input id="riskDailyLoss" type="number" min="1" step="0.01" value="1000">
+<label>Maximum open positions</label><input id="riskMaxPositions" type="number" min="1" max="20" step="1" value="2">
+<label>Quantity per trade</label><input id="riskQuantity" type="number" min="1" max="100000" step="1" value="1">
+<label>Stop loss (%)</label><input id="riskStopLoss" type="number" min="0.01" max="20" step="0.01" value="1">
+<label>Target (R multiple)</label><input id="riskTargetR" type="number" min="1" max="20" step="0.1" value="2">
+<label>Trading start (24-hour)</label><input id="riskStart" type="time" value="09:30">
+<label>Trading end (24-hour)</label><input id="riskEnd" type="time" value="15:00">
+<label><input id="riskTrailing" type="checkbox" checked style="width:auto"> Enable trailing stop</label>
+<label>Execution destination</label><select id="riskDestination"><option value="PAPER">Paper only (default)</option><option value="BROKER" disabled>Broker — locked / unavailable</option></select>
+<button class="primary" id="saveRisk">Save Risk Management Settings</button>
+<div class="status" id="riskStatus">Risk settings: not loaded</div>
+<p class="muted warning">Risk values are user-entered. Broker execution is locked and remains OFF. Start Paper Auto Trade is not enabled until scanner/data/risk orchestration is fully connected.</p>
+</div>
 <p class="muted warning">Security: credentials are sent only to this local VM-VMS backend, held in process memory only as needed for the session, and never written to browser storage or application logs. Do not expose this local dashboard publicly. Remote dashboard access requires authenticated HTTPS deployment first.</p>
 </main>
 <script>
@@ -113,6 +133,54 @@ async function refreshFeed(){
  try{const f=await (await fetch("/api/kotak/feed/status")).json();$("feedStatus").textContent="Feed: "+f.state+" | "+f.subscribed_instruments+" instruments | stale: "+f.stale;}
  catch(e){$("feedStatus").textContent="Feed status unavailable";}
 }
+function setRiskStatus(message,good=false){$("riskStatus").textContent="Risk settings: "+message;$("riskStatus").className="status "+(good?"ok":"");}
+function riskPayload(){
+ return {
+  instrument_type:$("riskInstrumentType").value,
+  instrument_key:$("riskInstrumentKey").value.trim(),
+  strategy:"momentum_pullback",timeframe:"5m",
+  start_of_day_equity_rupees:Number($("riskEquity").value),
+  risk_per_trade_pct:Number($("riskPerTrade").value),
+  max_daily_loss_rupees:Number($("riskDailyLoss").value),
+  max_open_positions:Number($("riskMaxPositions").value),
+  quantity:Number($("riskQuantity").value),
+  stop_loss_pct:Number($("riskStopLoss").value),
+  target_r_multiple:Number($("riskTargetR").value),
+  trading_start:$("riskStart").value,trading_end:$("riskEnd").value,
+  trailing_stop_enabled:$("riskTrailing").checked,
+  execution_destination:"PAPER",auto_trade_enabled:false
+ };
+}
+function applyRiskConfig(c){
+ if(!c)return;
+ $("riskInstrumentType").value=c.instrument_type||"STOCK";
+ $("riskInstrumentKey").value=c.instrument_key||"";
+ $("riskEquity").value=c.start_of_day_equity_rupees||"";
+ $("riskPerTrade").value=c.risk_per_trade_pct??0.25;
+ $("riskDailyLoss").value=c.max_daily_loss_rupees??1000;
+ $("riskMaxPositions").value=c.max_open_positions??2;
+ $("riskQuantity").value=c.quantity??1;
+ $("riskStopLoss").value=c.stop_loss_pct??1;
+ $("riskTargetR").value=c.target_r_multiple??2;
+ $("riskStart").value=c.trading_start||"09:30";
+ $("riskEnd").value=c.trading_end||"15:00";
+ $("riskTrailing").checked=c.trailing_stop_enabled!==false;
+}
+async function loadRiskConfig(){
+ try{const r=await fetch("/api/strategy/config");const data=await r.json();if(!r.ok)throw new Error(data.detail||"Load failed");applyRiskConfig(data.config);setRiskStatus(data.config?"Saved settings loaded":"Enter your risk settings and save",true);}
+ catch(e){setRiskStatus(e.message);}
+}
+$("saveRisk").onclick=async()=>{
+ try{
+  const payload=riskPayload();
+  if(!payload.instrument_key)throw new Error("Enter the selected instrument catalogue key.");
+  if(!(payload.start_of_day_equity_rupees>0))throw new Error("Enter starting paper equity.");
+  if(payload.max_daily_loss_rupees>payload.start_of_day_equity_rupees*0.05)throw new Error("Maximum daily loss must be no more than 5% of starting paper equity.");
+  const response=await fetch("/api/strategy/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const data=await response.json();if(!response.ok)throw new Error(data.detail||"Save failed");
+  applyRiskConfig(data.config);setRiskStatus("Saved successfully — PAPER mode; auto trade remains stopped",true);
+ }catch(e){setRiskStatus(e.message);}
+};
 async function refresh(){try{const s=await (await fetch("/api/kotak/status")).json();show(s.connected?"Connected — market-data session ready":s.login_pending?"Login step completed — MPIN validation required":"Not connected",s.connected);await refreshFeed();}catch(e){}}
-refresh();
+loadRiskConfig();refresh();
 </script></body></html>"""
