@@ -235,7 +235,7 @@ export default function DashboardPage() {
         <div className="text-right text-[10px] text-slate-500">Last status refresh <span className="ml-1 text-slate-300">{time(lastRefresh)}</span><div className="mt-1">Automatic refresh every 5 seconds</div></div>
       </div>
 
-      {toast && <div className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-[11px] ${toast.kind === "error" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : toast.kind === "success" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-slate-600 bg-slate-800 text-slate-200"}`}><span className="flex items-center gap-2">{toast.kind === "error" ? <AlertTriangle size={14}/> : <Check size={14}/ >}{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>}
+      {toast && <div className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-[11px] ${toast.kind === "error" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : toast.kind === "success" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-slate-600 bg-slate-800 text-slate-200"}`}><span className="flex items-center gap-2">{toast.kind === "error" ? <AlertTriangle size={14}/> : <Check size={14}/>}{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="Market feed" value={feed?.state?.toUpperCase() ?? "STOPPED"} note={feed?.stale ? "Last message is stale" : `${feed?.subscribed_instruments ?? 0} subscribed instruments`} accent={feedHealthy ? "text-emerald-300" : "text-amber-300"}/>
