@@ -3,7 +3,7 @@ from typing import Literal
 import ipaddress
 import logging
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -17,6 +17,7 @@ from backend.app.market_data.history_store import CandleHistoryStore
 from backend.app.market_data.kotak_auth import KotakSessionManager
 from backend.app.market_data.kotak_provider import KotakNeoMarketData
 from backend.app.market_data.kotak_sfeed_manager import KotakSFeedManager
+from backend.app.market_data.tick_stream import TickStreamHub
 from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 from backend.app.market_data.volume_baseline import calculate_relative_volume
 from backend.app.market_data.nse_bhavcopy import average_actual_turnover
@@ -41,9 +42,11 @@ def create_kotak_client(consumer_key: str):
 
 
 kotak_sessions = KotakSessionManager(create_kotak_client)
+tick_stream_hub = TickStreamHub()
 market_candle_store = CandleHistoryStore()
 kotak_sfeed = KotakSFeedManager(
-    lambda: kotak_sessions.client, on_candle=market_candle_store.append
+    lambda: kotak_sessions.client, on_candle=market_candle_store.append,
+    on_tick=tick_stream_hub.publish,
 )
 kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
@@ -261,6 +264,29 @@ def kotak_status():
 @app.get("/api/kotak/feed/status")
 def kotak_feed_status():
     return kotak_sfeed.status()
+
+
+@app.websocket("/ws/market-ticks")
+async def stream_market_ticks(websocket: WebSocket):
+    """Push each validated Kotak tick to local dashboard clients without polling."""
+    host = websocket.client.host if websocket.client else ""
+    try:
+        is_local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        is_local = host in {"testclient", "localhost"}
+    if not is_local:
+        await websocket.close(code=1008, reason="Local dashboard access only")
+        return
+    await websocket.accept()
+    queue = tick_stream_hub.subscribe()
+    try:
+        while True:
+            tick = await queue.get()
+            await websocket.send_json(tick)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        tick_stream_hub.unsubscribe(queue)
 
 
 @app.post("/api/kotak/login")
