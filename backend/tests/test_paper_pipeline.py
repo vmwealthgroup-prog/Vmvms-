@@ -59,3 +59,37 @@ def test_pipeline_respects_broker_pause(monkeypatch):
     assert result.orders_submitted == 0
     assert result.events[-1].event == "BROKER_REJECTED"
     assert broker.list_orders() == []
+
+
+import math
+import pytest
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"start_of_day_equity": float("nan")},
+        {"start_of_day_equity": True},
+        {"reward_risk_multiple": float("inf")},
+        {"estimated_cost_per_unit": -1},
+        {"estimated_cost_per_unit": float("nan")},
+        {"lot_size": True},
+        {"lot_size": 0},
+        {"minimum_rvol": float("inf")},
+        {"minimum_rvol": 0},
+        {"risk_context": object()},
+        {"rvol_by_timestamp": None},
+    ],
+)
+def test_pipeline_rejects_invalid_configuration_before_replay(monkeypatch, overrides):
+    candles = make_candles()
+    broker = PaperBroker()
+    kwargs = {
+        "rvol_by_timestamp": {},
+        "start_of_day_equity": 1_000_000,
+        "broker": broker,
+    }
+    kwargs.update(overrides)
+    with pytest.raises(ValueError):
+        paper_pipeline.run_paper_replay(candles, **kwargs)
+    assert broker.list_orders() == []
