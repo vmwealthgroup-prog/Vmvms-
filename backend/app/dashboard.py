@@ -19,6 +19,7 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 .modal-backdrop{position:fixed;inset:0;background:#000b18;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
 .modal{width:min(100%,480px);background:#101827;border:1px solid #35465d;border-radius:14px;padding:22px;box-shadow:0 20px 60px #0009}
 .modal-actions{display:flex;gap:10px;flex-wrap:wrap}.modal-actions button{margin:8px 0 0}.mode-paper{background:#14532d;color:#dcfce7}.mode-live{background:#4c1d1d;color:#fecaca}.modal-note{background:#0a1422;border-radius:8px;padding:12px;margin-top:14px;font-size:13px;line-height:1.5;white-space:pre-line}
+.tick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:10px}.tick-item{background:#080f1c;border:1px solid #26364c;border-radius:8px;padding:10px;font-size:13px}.tick-symbol{font-weight:700}.tick-price{font-size:18px;font-weight:700;margin:4px 0}.tick-meta{color:#9aa9bd;font-size:11px}.tick-stale{color:#fbbf24}.tick-live{color:#86efac}
 </style></head>
 <body><main class="wrap">
 <h1>VM-VMS 1.0 — Kotak Neo</h1>
@@ -54,6 +55,7 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <button class="primary" id="startFeed">Start market feed</button>
 <button class="secondary" id="stopFeed">Stop market feed</button>
 <div class="status" id="feedStatus">Feed: stopped</div>
+<div class="status"><strong>Live tick-by-tick market watch</strong><p class="muted">Kotak SFeed updates arrive as ticks; this panel recalculates display age every second. No new tick is fabricated when the market is quiet.</p><div id="tickConnection" class="muted">Tick stream: disconnected</div><div id="tickGrid" class="tick-grid"><div class="muted">Start the Kotak feed to receive live ticks.</div></div></div>
 </div>
 <div class="card">
 <h2>4. Stock Scanner & Selection</h2>
@@ -237,6 +239,50 @@ async function refreshFeed(){
  try{const f=await (await fetch("/api/kotak/feed/status")).json();$("feedStatus").textContent="Feed: "+f.state+" | "+f.subscribed_instruments+" instruments | stale: "+f.stale;}
  catch(e){$("feedStatus").textContent="Feed status unavailable";}
 }
+
+const latestTicks=new Map();
+let tickSocket=null;
+let tickReconnectTimer=null;
+function renderLiveTicks(){
+ const now=Date.now();
+ const rows=[...latestTicks.values()].sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at)).slice(0,30);
+ $("tickGrid").innerHTML="";
+ if(!rows.length){$("tickGrid").textContent="Waiting for the first validated Kotak tick…";return;}
+ rows.forEach(t=>{
+  const age=Math.max(0,(now-Date.parse(t.timestamp))/1000);
+  const card=document.createElement("div");card.className="tick-item";
+  const symbol=document.createElement("div");symbol.className="tick-symbol";symbol.textContent=t.symbol;
+  const price=document.createElement("div");price.className="tick-price";price.textContent=Number(t.ltp).toLocaleString("en-IN",{maximumFractionDigits:4});
+  const meta=document.createElement("div");meta.className="tick-meta "+(age>20?"tick-stale":"tick-live");
+  meta.textContent=(age>20?"STALE · ":"LIVE · ")+age.toFixed(1)+"s old · exchange time "+new Date(t.timestamp).toLocaleTimeString();
+  card.append(symbol,price,meta);$("tickGrid").appendChild(card);
+ });
+}
+function connectTickStream(){
+ if(tickSocket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(tickSocket.readyState))return;
+ const scheme=location.protocol==="https:"?"wss:":"ws:";
+ try{
+  tickSocket=new WebSocket(scheme+"//"+location.host+"/ws/market-ticks");
+  tickSocket.onopen=()=>{$("tickConnection").textContent="Tick stream: connected · waiting for ticks";};
+  tickSocket.onmessage=event=>{
+   try{
+    const tick=JSON.parse(event.data);
+    if(!tick||typeof tick.symbol!=="string"||!Number.isFinite(Number(tick.ltp))||!Number.isFinite(Date.parse(tick.timestamp)))return;
+    latestTicks.set(tick.symbol,{...tick,received_at:new Date().toISOString()});
+    while(latestTicks.size>3000)latestTicks.delete(latestTicks.keys().next().value);
+    renderLiveTicks();
+   }catch(e){}
+  };
+  tickSocket.onerror=()=>{$("tickConnection").textContent="Tick stream: connection error";};
+  tickSocket.onclose=()=>{
+   $("tickConnection").textContent="Tick stream: disconnected · retrying";
+   if(tickReconnectTimer)clearTimeout(tickReconnectTimer);
+   tickReconnectTimer=setTimeout(connectTickStream,2000);
+  };
+ }catch(e){$("tickConnection").textContent="Tick stream: unavailable";}
+}
+setInterval(renderLiveTicks,1000);
+connectTickStream();
 
 let scanCandidates=[];
 let selectedScanKeys=new Set();
