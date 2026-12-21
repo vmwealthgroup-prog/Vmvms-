@@ -160,7 +160,7 @@ def test_scrip_master_download_rejects_redirect_to_untrusted_host(monkeypatch, t
     class Response:
         url = "https://lapi.kotaksecurities.com/master.csv"
         headers = {}
-        is_redirect = True
+        status_code = 302
         def __enter__(self):
             return self
         def __exit__(self, *args):
@@ -185,6 +185,7 @@ def test_scrip_master_download_rejects_oversized_stream(monkeypatch, tmp_path):
     class Response:
         url = "https://lapi.kotaksecurities.com/master.csv"
         headers = {}
+        status_code = 200
         def __enter__(self):
             return self
         def __exit__(self, *args):
