@@ -215,8 +215,9 @@ def resolve_index_option(
     ]
     for item in candidates:
         if (
-            not item.symbol.strip()
-            or not item.underlying
+            not isinstance(item.symbol, str)
+            or not item.symbol.strip()
+            or not isinstance(item.underlying, str)
             or not item.underlying.strip()
             or not isinstance(item.strike, (int, float))
             or isinstance(item.strike, bool)
