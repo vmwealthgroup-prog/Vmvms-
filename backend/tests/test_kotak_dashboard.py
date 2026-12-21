@@ -234,3 +234,16 @@ def test_status_reports_durable_paper_order_and_fill_counts():
     assert storage["fills"] == main.paper_order_store.count()
     assert status.json()["live_trading_enabled"] is False
     assert status.json()["paper_entries_paused"] is True
+
+
+def test_paper_portfolio_endpoint_is_read_only_and_excludes_pending_orders():
+    response = TestClient(app).get("/api/paper/portfolio")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["mode"] == "PAPER"
+    assert data["positions"] == []
+    assert data["realized_pnl"] == 0
+    assert data["unrealized_pnl"] == 0
+    assert data["total_pnl"] == 0
+    assert data["live_execution_enabled"] is False
+    assert "confirmed simulated fills only" in data["message"]
