@@ -79,8 +79,10 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <label>Execution destination</label><select id="riskDestination"><option value="PAPER">Paper only (default)</option><option value="BROKER" disabled>Broker — locked / unavailable</option></select>
 <label>Historical warm-up start date</label><input id="historyFrom" type="date">
 <label>Historical warm-up end date</label><input id="historyTo" type="date">
-<button class="secondary" id="warmHistory">Load completed 5-minute history</button>
+<button class="secondary" id="warmHistory">Load completed 5-minute history (selected stock)</button>
+<button class="primary" id="warmHistoryBatch">Warm history for selected F&amp;O batch (up to 50)</button>
 <div class="status" id="historyStatus">History: not loaded</div>
+<div class="status" id="historyBatchStatus">Batch history: select an F&amp;O batch first</div>
 <button class="secondary" id="refreshQuality">Refresh live market quality</button>
 <div class="status" id="qualityStatus">Quality: unavailable until history and NSE turnover are ready</div>
 <button class="primary" id="saveRisk">Save Risk Management Settings</button>
@@ -265,6 +267,21 @@ function applyRiskConfig(c){
  $("riskEnd").value=c.trading_end||"15:00";
  $("riskTrailing").checked=c.trailing_stop_enabled!==false;
 }
+$("warmHistoryBatch").onclick=async()=>{
+ try{
+  if(!selectedKeys.length)throw new Error("Select an F&O batch of up to 50 stocks first.");
+  const from_date=$("historyFrom").value,to_date=$("historyTo").value;
+  if(!from_date||!to_date||to_date<from_date)throw new Error("Select a valid history date range.");
+  if((new Date(to_date+"T00:00:00")-new Date(from_date+"T00:00:00"))/86400000>30)throw new Error("History range cannot exceed 30 calendar days.");
+  $("historyBatchStatus").textContent="Batch history: processing "+selectedKeys.length+" stocks sequentially…";
+  const result=await post("/api/kotak/history/5m/batch",{keys:[...selectedKeys],from_date,to_date});
+  const counts=result.results.reduce((acc,item)=>{acc[item.status]=(acc[item.status]||0)+1;return acc;},{});
+  $("historyBatchStatus").textContent="Batch history: "+result.ready+" warm · "+(counts.insufficient_history||0)+" insufficient · "+(counts.no_data||0)+" no data · "+(counts.failed||0)+" failed · "+(counts.skipped_existing_history||0)+" already loaded.";
+  const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";detail.textContent=result.results.map(item=>item.symbol+": "+item.status+" ("+item.total_candles+" candles)").join("\n");
+  const prior=$("historyBatchDetails");if(prior)prior.remove();detail.id="historyBatchDetails";$("historyBatchStatus").after(detail);
+ }catch(e){$("historyBatchStatus").textContent="Batch history: "+e.message;}
+};
+
 async function loadRiskConfig(){
  try{const r=await fetch("/api/strategy/config");const data=await r.json();if(!r.ok)throw new Error(data.detail||"Load failed");applyRiskConfig(data.config);setRiskStatus(data.config?"Saved settings loaded":"Enter your risk settings and save",true);}
  catch(e){setRiskStatus(e.message);}
