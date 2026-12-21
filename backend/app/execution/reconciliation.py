@@ -1,5 +1,6 @@
 """Integrity checks for durable paper orders and confirmed fills."""
 from dataclasses import dataclass
+from math import isfinite
 
 from backend.app.execution.models import OrderStatus
 from backend.app.execution.positions import ExecutionFill, ExecutionMode
@@ -54,7 +55,15 @@ def reconcile_paper_state(orders: list[object], fills: list[ExecutionFill]) -> R
             issues.append(ReconciliationIssue("non_paper_fill", "Paper order journal contains a non-paper fill", fill.order_id))
         if fill.symbol != order.symbol or fill.side is not order.side:
             issues.append(ReconciliationIssue("fill_identity_mismatch", "Fill symbol or side does not match its order", fill.order_id))
-        if fill.quantity <= 0 or fill.price <= 0:
+        if (
+            isinstance(fill.quantity, bool)
+            or not isinstance(fill.quantity, int)
+            or fill.quantity <= 0
+            or not isfinite(fill.price)
+            or fill.price <= 0
+            or not isfinite(fill.multiplier)
+            or fill.multiplier <= 0
+        ):
             issues.append(ReconciliationIssue("invalid_fill", "Journal fill has invalid quantity or price", fill.order_id))
         totals[fill.order_id] = totals.get(fill.order_id, 0) + fill.quantity
         values[fill.order_id] = values.get(fill.order_id, 0.0) + fill.quantity * fill.price
@@ -87,7 +96,11 @@ def reconcile_paper_state(orders: list[object], fills: list[ExecutionFill]) -> R
         elif filled > 0:
             expected_average = values[order_id] / filled
             actual_average = order.average_fill_price
-            if actual_average is None or abs(actual_average - expected_average) > 1e-8:
+            if (
+                actual_average is None
+                or not isfinite(actual_average)
+                or abs(actual_average - expected_average) > 1e-8
+            ):
                 issues.append(ReconciliationIssue(
                     "average_price_mismatch",
                     "Persisted average fill price does not match journal fills",
