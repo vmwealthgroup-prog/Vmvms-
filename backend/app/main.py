@@ -28,7 +28,7 @@ from backend.app.strategy.config_store import StrategyConfigStore
 from backend.app.strategy.scanner import scan_cash_universe
 from backend.app.strategy.lifecycle_store import SQLiteSignalLifecycleStore
 from backend.app.strategy.state_machine import SignalLifecycle
-from backend.app.strategy.signal_engine import evaluate_momentum_pullback
+from backend.app.strategy.signal_engine import evaluate_momentum_pullback, SignalSide
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -145,6 +145,11 @@ class KotakFiveMinuteHistoryBatchInput(BaseModel):
         if len(set(self.keys)) != len(self.keys):
             raise ValueError("Duplicate instrument keys are not allowed.")
         return self
+
+
+class PaperSignalPreviewInput(BaseModel):
+    signal_id: str = Field(min_length=1, max_length=256)
+    side: Literal["BUY", "SELL"]
 
 
 class StrategyConfigInput(BaseModel):
@@ -965,6 +970,71 @@ def list_strategy_signals(request: Request):
         "bar_minutes": 5,
         "orders_placed": 0,
         "scanner_connected": False,
+        "live_execution_enabled": False,
+    }
+
+
+@app.post("/api/paper/signal-preview")
+def preview_paper_signal(payload: PaperSignalPreviewInput, request: Request):
+    """Build a read-only paper preview; this endpoint never creates an order."""
+    require_local_request(request)
+    now = datetime.now().astimezone()
+    expired = signal_lifecycle.expire(now)
+    if expired:
+        signal_lifecycle_store.save(signal_lifecycle)
+
+    record = signal_lifecycle.get(payload.signal_id)
+    if record is None or record.status.value != "ACTIVE":
+        raise HTTPException(status_code=409, detail="Signal is missing, expired, or already consumed.")
+    if record.signal.side.value != payload.side:
+        raise HTTPException(status_code=409, detail="Requested side does not match the validated signal.")
+
+    snapshot = market_quality_store.get(record.signal.symbol, now=now)
+    if snapshot is None:
+        raise HTTPException(status_code=409, detail="Fresh market quote is unavailable; refresh market quality before preview.")
+    config = strategy_config_store.get()
+    if not config:
+        raise HTTPException(status_code=409, detail="Save paper risk settings before requesting an order preview.")
+
+    entry_price = snapshot.ask if payload.side == "BUY" else snapshot.bid
+    stop_price = record.signal.invalidation_price
+    risk_per_unit = abs(entry_price - stop_price)
+    if risk_per_unit <= 0:
+        raise HTTPException(status_code=422, detail="Signal stop distance is invalid at the current quote.")
+    target_multiple = float(config.get("target_r_multiple", 2.0))
+    if target_multiple < settings.min_reward_risk:
+        raise HTTPException(status_code=422, detail="Configured target is below the system minimum reward/risk.")
+    if payload.side == "BUY":
+        if stop_price >= entry_price:
+            raise HTTPException(status_code=409, detail="BUY invalidation is no longer below the current ask.")
+        target_price = entry_price + risk_per_unit * target_multiple
+    else:
+        if stop_price <= entry_price:
+            raise HTTPException(status_code=409, detail="SELL invalidation is no longer above the current bid.")
+        target_price = entry_price - risk_per_unit * target_multiple
+
+    # Sizing and order submission remain blocked until authenticated approval,
+    # daily loss-streak accounting, and durable protective exits are released.
+    return {
+        "preview_only": True,
+        "order_submitted": False,
+        "execution_mode": "PAPER_PREVIEW_ONLY",
+        "signal_id": record.signal_id,
+        "symbol": record.signal.symbol,
+        "side": payload.side,
+        "quote_source": snapshot.source,
+        "quote_observed_at": snapshot.observed_at.isoformat(),
+        "bid": snapshot.bid,
+        "ask": snapshot.ask,
+        "spread_pct": snapshot.spread_pct,
+        "entry_reference": entry_price,
+        "stop_reference": stop_price,
+        "target_reference": target_price,
+        "target_r_multiple": target_multiple,
+        "quantity": None,
+        "risk_sizing_available": False,
+        "can_submit": False,
+        "block_reason": "Paper submission is locked pending authenticated approval, complete loss-streak accounting, and tested durable protective exits.",
         "live_execution_enabled": False,
     }
 
