@@ -76,6 +76,53 @@ def test_scanner_stop_and_kill_switch_pause_paper_entries():
     assert broker.entries_paused is True
 
 
+def test_scanner_runtime_config_bounds_selected_universe_to_50_unique_symbols():
+    valid = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
+        symbols=tuple(f"STOCK{i}" for i in range(50)),
+    )
+    valid.validate()
+    invalid = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
+        symbols=tuple(f"STOCK{i}" for i in range(51)),
+    )
+    with pytest.raises(ValueError, match="50"):
+        invalid.validate()
+
+
+def test_scanner_rejects_duplicate_symbols_in_selected_universe():
+    invalid = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=1, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
+        symbols=("RELIANCE", "TCS", "tcs"),
+    )
+    with pytest.raises(ValueError, match="unique"):
+        invalid.validate()
+
+
+def test_scanner_only_evaluates_symbols_in_selected_universe():
+    selected = ScannerRuntimeConfig(
+        symbol="RELIANCE", quantity_cap=10, start_of_day_equity=100000,
+        max_daily_loss_rupees=1000, max_open_positions=2, target_r_multiple=2,
+        symbols=("RELIANCE", "TCS"),
+    )
+    scanner = ContinuousPaperScanner(
+        history=CandleHistoryStore(), quality=MarketQualityStore(),
+        broker=PaperBroker(), config_provider=lambda: selected,
+        risk_context_provider=lambda: RiskContext(
+            start_of_day_equity=100000, kill_switch_active=False
+        ),
+    )
+    scanner.start()
+    ignored = Candle("INFY", candle(0).timestamp, 100, 101, 99, 100, 1000)
+    assert scanner.on_completed_candle(ignored) is None
+    assert len(scanner.history.get("INFY")) == 1
+    assert scanner.status()["signals"] == 0
+    assert scanner.status()["orders"] == 0
+
+
 def test_scanner_runtime_config_rejects_invalid_risk_budget():
     invalid = ScannerRuntimeConfig(
         symbol="RELIANCE", quantity_cap=1, start_of_day_equity=1000,
