@@ -88,7 +88,7 @@ def test_manager_subscribes_only_validated_instruments_and_emits_completed_bar()
         await manager.wait()
 
         assert ws.tokens == [("nse_cm", "2885")]
-        assert client.kwargs["max_subscriptions"] == 50
+        assert client.kwargs["max_subscriptions"] == 3000
         assert client.kwargs["max_reconnect_attempts"] == 5
         assert len(candles) == 1
         assert candles[0].complete is True
@@ -163,7 +163,7 @@ def test_manager_rejects_invalid_stale_threshold(value):
         KotakSFeedManager(lambda: object(), stale_after_seconds=value)
 
 
-@pytest.mark.parametrize("value", [0, -1, True, 1.5, 51, "5"])
+@pytest.mark.parametrize("value", [0, -1, True, 1.5, 3001, "5"])
 def test_manager_rejects_invalid_subscription_limit(value):
     with pytest.raises(ValueError, match="max_instruments"):
         KotakSFeedManager(lambda: object(), max_instruments=value)
