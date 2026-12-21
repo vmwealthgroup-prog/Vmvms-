@@ -12,10 +12,10 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 class FakeScrip:
-    def __init__(self, token: str, at: str, price: float, volume: float):
+    def __init__(self, token: str, at: str, price: float, volume: float, symbol="RELIANCE-EQ"):
         self.exchange_segment = "nse_cm"
         self.instrument_token = token
-        self.trading_symbol = "RELIANCE-EQ"
+        self.trading_symbol = symbol
         self.last_update_time = datetime.fromisoformat(at).replace(tzinfo=IST)
         self.last_trade_time = None
         self.last_traded_price = price
@@ -167,3 +167,24 @@ def test_manager_rejects_invalid_stale_threshold(value):
 def test_manager_rejects_invalid_subscription_limit(value):
     with pytest.raises(ValueError, match="max_instruments"):
         KotakSFeedManager(lambda: object(), max_instruments=value)
+
+
+
+def test_manager_ignores_unsubscribed_tokens_and_uses_master_symbol():
+    async def scenario():
+        ws = FakeWs([
+            FakeScrip("9999", "2026-12-21T09:15:01", 500, 5000, "UNSUBSCRIBED"),
+            FakeScrip("2885", "2026-12-21T09:15:02", 100, 1000, "SPOOFED-SYMBOL"),
+            FakeScrip("2885", "2026-12-21T09:20:01", 101, 1010, "SPOOFED-SYMBOL"),
+        ])
+        candles = []
+        manager = KotakSFeedManager(
+            lambda: FakeClient(ws), candles.append,
+            sdk_types_factory=lambda: (FakeScrip, lambda segment, token: (segment, token)),
+        )
+        await manager.start([equity()])
+        await manager.wait()
+        assert len(candles) == 1
+        assert candles[0].symbol == "RELIANCE-EQ"
+        assert candles[0].close == 100
+    asyncio.run(scenario())
