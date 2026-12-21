@@ -109,6 +109,19 @@ class KotakInstrumentCatalog:
             })
         return result
 
+    def fno_cash_instruments(self) -> list[CatalogItem]:
+        """Return only uniquely mapped NSE cash records for active F&O underlyings."""
+        keys = {
+            row["cash_instrument_key"]
+            for row in self.fno_stock_universe()
+            if row.get("cash_instrument_key")
+        }
+        return [
+            CatalogItem(key=key, instrument=self._items[key])
+            for key in sorted(keys)
+            if key in self._items
+        ]
+
     def resolve_keys(self, keys: list[str]) -> list[Instrument]:
         """Resolve UI selections by unique exchange:token catalogue keys."""
         if not keys or len(keys) > 50:
