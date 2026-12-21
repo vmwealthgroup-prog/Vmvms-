@@ -6,7 +6,7 @@ from math import isfinite
 from backend.app.execution.paper_broker import OrderSide, PaperBroker
 from backend.app.market_data.models import Candle
 from backend.app.market_data.replay import replay_completed_candles
-from backend.app.strategy.risk import RiskConfig, RiskContext, TradeDirection, assess_trade
+from backend.app.strategy.risk import RiskConfig, RiskContext, TradeDirection, assess_trade, validate_risk_config
 from backend.app.strategy.signal_engine import SignalSide, evaluate_momentum_pullback
 
 
@@ -54,6 +54,7 @@ def run_paper_replay(
         raise ValueError("reward_risk_multiple must be finite and positive")
     if not isinstance(risk_config, RiskConfig):
         raise ValueError("risk_config must be a RiskConfig instance")
+    validate_risk_config(risk_config)
     if reward_risk_multiple < risk_config.minimum_reward_risk:
         raise ValueError("Reward/risk multiple is below configured minimum")
     if isinstance(estimated_cost_per_unit, bool) or not isinstance(estimated_cost_per_unit, (int, float)) or not isfinite(estimated_cost_per_unit) or estimated_cost_per_unit < 0:
