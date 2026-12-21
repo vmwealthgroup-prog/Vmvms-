@@ -305,7 +305,7 @@ export default function DashboardPage() {
             <label className="text-[10px] text-slate-400">Selected instrument
               <select value={selectedKeys[0] ?? ""} onChange={e => setSelectedKeys(e.target.value ? [e.target.value] : [])} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white outline-none focus:border-orange-400">
                 <option value="">Choose from selected instruments</option>
-                {instruments.filter(item => selectedKeys.includes(item.key) && (instrumentType === "STOCK" ? item.kind === "EQ" : instrumentType === "INDEX" ? item.kind === "INDEX" : item.kind.includes("OPT"))).map(item => <option key={item.key} value={item.key}>{item.symbol}{item.expiry ? ` · ${item.expiry}` : ""}{item.strike ? ` · ${item.strike}${item.right ?? ""}` : ""}</option>)}
+                {instruments.filter(item => selectedKeys.includes(item.key) && (instrumentType === "STOCK" ? item.kind === "EQUITY" : item.kind === "INDEX_OPTION")).map(item => <option key={item.key} value={item.key}>{instrumentType === "INDEX" ? (item.underlying ?? item.symbol) : item.symbol}{item.expiry ? ` · ${item.expiry}` : ""}{item.strike ? ` · ${item.strike}${item.right ?? ""}` : ""}</option>)}
               </select>
             </label>
             <label className="text-[10px] text-slate-400">Strategy
