@@ -3,7 +3,7 @@
 The manager never touches a live broker. Entry protection is registered against
 an existing paper order ID and is evaluated only on completed candles.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 
 from backend.app.execution.models import OrderStatus
@@ -93,14 +93,14 @@ class PaperProtectiveExitManager:
             )
             if entry is None:
                 continue
-            if entry.status in {OrderStatus.CANCELLED, OrderStatus.REJECTED, OrderStatus.EXPIRED}:
-                self._protections[entry_id] = ProtectiveExit(**{
-                    **plan.__dict__, "completed": True
-                })
+            if entry.status in {OrderStatus.CANCELLED, OrderStatus.REJECTED, OrderStatus.EXPIRED} and entry.filled_quantity == 0:
+                self._protections[entry_id] = replace(plan, completed=True)
                 continue
             position = self.portfolio.get_position(plan.symbol)
             if position.signed_quantity == 0:
                 continue
+            if position.quantity > entry.filled_quantity:
+                raise RuntimeError("Open position exceeds the fills covered by this protection")
             if plan.entry_side is OrderSide.BUY and position.signed_quantity < 0:
                 raise RuntimeError("Position direction no longer matches protected entry")
             if plan.entry_side is OrderSide.SELL and position.signed_quantity > 0:
@@ -124,7 +124,7 @@ class PaperProtectiveExitManager:
             # Cancel any unfilled entry remainder before flattening current exposure.
             if entry.status in {OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED}:
                 self.portfolio.cancel_order(entry_id)
-            exit_order = self.portfolio.submit(
+            exit_order = self.portfolio.submit_exit(
                 plan.symbol, exit_side, quantity, limit_price=exit_price
             )
             self.portfolio.fill_order(exit_order.order_id, exit_price, quantity=quantity)
