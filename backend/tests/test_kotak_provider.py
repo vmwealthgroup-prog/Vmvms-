@@ -29,6 +29,32 @@ def test_historical_5m_maps_kotak_rows_to_completed_candles():
     assert fake.history_args["neosymbol"] == "nse_cm|1333"
     assert fake.history_args["interval"] == "5min"
 
+def test_historical_excludes_the_current_unfinished_five_minute_bar():
+    from datetime import datetime, timezone
+
+    fake = FakeKotak()
+    candles = KotakNeoMarketData(fake).fetch_historical_5m(
+        exchange_segment="nse_cm", instrument_token="1333",
+        from_date=date(2026, 12, 18), to_date=date(2026, 12, 18),
+        symbol="HDFCBANK",
+        as_of=datetime.fromisoformat("2026-12-18T09:22:00+05:30"),
+    )
+    assert len(candles) == 1
+    assert candles[0].timestamp == datetime.fromisoformat("2026-12-18T09:15:00+05:30")
+    assert candles[0].complete is True
+
+
+def test_historical_rejects_naive_as_of_timestamp():
+    from datetime import datetime
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        KotakNeoMarketData(FakeKotak()).fetch_historical_5m(
+            exchange_segment="nse_cm", instrument_token="1333",
+            from_date=date(2026, 12, 18), to_date=date(2026, 12, 18),
+            symbol="HDFCBANK", as_of=datetime(2026, 12, 18, 9, 22),
+        )
+
+
 def test_historical_rejects_ranges_over_kotak_limit():
     with pytest.raises(ValueError, match="30 days"):
         KotakNeoMarketData(FakeKotak()).fetch_historical_5m(
