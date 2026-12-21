@@ -124,8 +124,8 @@ class KotakInstrumentCatalog:
 
     def resolve_keys(self, keys: list[str]) -> list[Instrument]:
         """Resolve UI selections by unique exchange:token catalogue keys."""
-        if not keys or len(keys) > 50:
-            raise ValueError("Select between 1 and 50 catalogue instruments")
+        if not keys or len(keys) > 3000:
+            raise ValueError("Select between 1 and 3000 catalogue instruments")
         if len(set(keys)) != len(keys):
             raise ValueError("Duplicate instrument selection")
         result = []
@@ -138,8 +138,8 @@ class KotakInstrumentCatalog:
 
     def resolve_symbols(self, symbols: list[str]) -> list[Instrument]:
         """Compatibility helper; rejects ambiguous trading symbols."""
-        if not symbols or len(symbols) > 50:
-            raise ValueError("Select between 1 and 50 catalogue instruments")
+        if not symbols or len(symbols) > 3000:
+            raise ValueError("Select between 1 and 3000 catalogue instruments")
         if len(set(symbols)) != len(symbols):
             raise ValueError("Duplicate instrument selection")
         matches = [item for item in self._items.values() if item.symbol in set(symbols)]
