@@ -874,7 +874,7 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
     missing_turnover = [
         item for item in resolved_by_key.values()
         if nse_turnover_cache.get(
-            item.instrument.symbol, "EQ",
+            item.symbol, "EQ",
             payload.turnover_from_date, payload.turnover_to_date,
         ) is None
     ]
@@ -889,7 +889,7 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
                 payload.turnover_from_date, payload.turnover_to_date, series="EQ",
             )
             for item in missing_turnover:
-                symbol = item.instrument.symbol
+                symbol = item.symbol
                 nse_turnover_cache.put(
                     symbol, "EQ", payload.turnover_from_date, payload.turnover_to_date,
                     grouped_rows.get(symbol, ()),
@@ -907,7 +907,7 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
         symbol = key
         instrument = resolved_by_key.get(key)
         if instrument is not None:
-            symbol = instrument.instrument.symbol
+            symbol = instrument.symbol
         if instrument is not None and turnover_prefetch_error is not None:
             results.append({
                 "key": key, "symbol": symbol, "status": "not_ready",
