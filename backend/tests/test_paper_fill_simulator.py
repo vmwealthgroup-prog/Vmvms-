@@ -90,7 +90,7 @@ def test_signal_candle_boundary_survives_restart(tmp_path):
     signal_time = datetime(2026, 12, 22, 9, 30, tzinfo=timezone.utc)
     plan, _ = execution.submit_approved_signal(
         signal_id="test:restart", symbol="TEST", side=OrderSide.BUY,
-        quantity=1, entry_reference=100, stop_price=90, target_price=110,
+        quantity=1, entry_reference=100, stop_price=90, target_price=120,
         risk_context=RiskContext(start_of_day_equity=100000, kill_switch_active=False),
         risk_config=RiskConfig(),
     )
