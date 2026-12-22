@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 import sqlite3
 from math import isfinite
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +68,8 @@ class SQLitePaperRiskLedger:
         timestamp, pnl = self._validate(trade_id, closed_at, realized_pnl)
         normalized_id = trade_id.strip()
         encoded_time = timestamp.isoformat(timespec="microseconds")
-        trading_date = timestamp.date().isoformat()
-        payload = f"{normalized_id}|{encoded_time}|{pnl:.12g}"
+        trading_date = timestamp.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
+        payload = f"{normalized_id}|{encoded_time}|{pnl!r}"
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
@@ -90,8 +91,9 @@ class SQLitePaperRiskLedger:
         return True
 
     def snapshot(self, *, trading_date: date | None = None) -> DailyRiskSnapshot:
-        """Return UTC-day realized P&L and the current all-session loss streak."""
-        day = trading_date or datetime.now(timezone.utc).date()
+        """Return India exchange-day realized P&L and the all-session loss streak."""
+        exchange_tz = ZoneInfo("Asia/Kolkata")
+        day = trading_date or datetime.now(exchange_tz).date()
         if not isinstance(day, date) or isinstance(day, datetime):
             raise ValueError("trading_date must be a date")
         with self._connect() as connection:

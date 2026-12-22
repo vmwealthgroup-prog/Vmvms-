@@ -57,16 +57,16 @@ def test_ledger_rejects_invalid_outcome_data(tmp_path, trade_id, closed_at, pnl)
         ledger.record_closed_trade(trade_id, closed_at=closed_at, realized_pnl=pnl)
 
 
-def test_snapshot_is_scoped_to_utc_trading_day(tmp_path):
+def test_snapshot_is_scoped_to_india_exchange_trading_day(tmp_path):
     ledger = SQLitePaperRiskLedger(tmp_path / "risk.sqlite3")
     ledger.record_closed_trade(
         "prior-day",
-        closed_at=datetime(2026, 12, 21, 23, 59, tzinfo=timezone.utc),
+        closed_at=datetime(2026, 12, 21, 17, 59, tzinfo=timezone.utc),
         realized_pnl=-50,
     )
     ledger.record_closed_trade(
         "today",
-        closed_at=datetime(2026, 12, 22, 0, 1, tzinfo=timezone.utc),
+        closed_at=datetime(2026, 12, 21, 18, 31, tzinfo=timezone.utc),
         realized_pnl=20,
     )
     snapshot = ledger.snapshot(trading_date=date(2026, 12, 22))
