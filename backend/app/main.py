@@ -350,6 +350,28 @@ def scanner_readiness(request: Request):
             "reasons": reasons,
         })
     ready = sum(1 for row in rows if row["ready"])
+    worker_status = quality_refresh_worker.status() if quality_refresh_worker else {"running": False}
+    full_cycle_at = worker_status.get("last_full_cycle_at")
+    full_cycle_age_seconds = None
+    if full_cycle_at:
+        try:
+            full_cycle_age_seconds = (now - datetime.fromisoformat(full_cycle_at).astimezone(timezone.utc)).total_seconds()
+        except (TypeError, ValueError):
+            full_cycle_age_seconds = None
+    full_universe_data_ready = bool(rows) and ready == len(rows)
+    worker_cycle_fresh = (
+        bool(worker_status.get("running"))
+        and bool(worker_status.get("last_cycle_complete"))
+        and isinstance(full_cycle_age_seconds, (int, float))
+        and 0 <= full_cycle_age_seconds <= 30
+        and isinstance(worker_status.get("last_cycle_duration_seconds"), (int, float))
+        and worker_status["last_cycle_duration_seconds"] <= 30
+    )
+    scanner_running = bool(continuous_scanner and continuous_scanner.status().get("running"))
+    scanner_can_run_continuously = (
+        full_universe_data_ready and worker_cycle_fresh and scanner_running
+        and bool(feed.get("connected")) and not bool(feed.get("stale"))
+    )
     return {
         "checked_at": now.isoformat(),
         "universe_count": len(rows),
@@ -359,8 +381,11 @@ def scanner_readiness(request: Request):
         "feed_connected": bool(feed.get("connected")),
         "feed_stale": bool(feed.get("stale")),
         "feed_subscribed_count": feed.get("subscribed_instruments", 0),
-        "quality_refresh_worker": quality_refresh_worker.status() if quality_refresh_worker else {"running": False},
-        "full_universe_data_ready": bool(rows) and ready == len(rows),
+        "quality_refresh_worker": worker_status,
+        "full_cycle_age_seconds": full_cycle_age_seconds,
+        "full_universe_data_ready": full_universe_data_ready,
+        "scanner_can_run_continuously": scanner_can_run_continuously,
+        "scanner_running": scanner_running,
         "scanner_execution_enabled": False,
         "orders_placed": 0,
         "live_execution_enabled": False,
