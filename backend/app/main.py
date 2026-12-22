@@ -104,6 +104,9 @@ strategy_config_store = StrategyConfigStore(settings.paper_database_path)
 @app.on_event("startup")
 async def initialize_paper_execution_components():
     """Compose the protected paper lifecycle without exposing order submission."""
+    # Enforce the configured kill switch before any early return or composition work.
+    if settings.global_kill_switch:
+        paper_broker.pause_entries()
     app.state.paper_execution_components = None
     app.state.paper_execution_gateway = None
     app.state.paper_execution_status = {
