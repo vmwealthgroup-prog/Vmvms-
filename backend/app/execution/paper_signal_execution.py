@@ -9,7 +9,8 @@ from __future__ import annotations
 from dataclasses import replace
 from hashlib import sha256
 
-from backend.app.execution.intent_store import IntentState\nfrom backend.app.execution.models import OrderStatus
+from backend.app.execution.intent_store import IntentState
+from backend.app.execution.models import OrderStatus
 from backend.app.execution.paper_execution_plans import (
     PaperEntryPlan, PaperPlanState, SQLitePaperEntryPlanStore,
 )
