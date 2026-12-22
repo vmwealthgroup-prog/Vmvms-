@@ -1,6 +1,5 @@
+import asyncio
 from pathlib import Path
-
-import pytest
 
 from backend.app import main
 from backend.app.execution.intent_store import SQLiteOrderIntentStore
@@ -21,12 +20,11 @@ def install_isolated_paper_broker(monkeypatch, database: Path):
     return broker
 
 
-@pytest.mark.asyncio
-async def test_startup_without_trusted_equity_keeps_gateway_unavailable(monkeypatch, tmp_path):
+def test_startup_without_trusted_equity_keeps_gateway_unavailable(monkeypatch, tmp_path):
     broker = install_isolated_paper_broker(monkeypatch, tmp_path / "paper.sqlite3")
     monkeypatch.setattr(main.settings, "paper_start_of_day_equity_rupees", 0)
 
-    await main.initialize_paper_execution_components()
+    asyncio.run(main.initialize_paper_execution_components())
 
     assert main.app.state.paper_execution_components is None
     assert main.app.state.paper_execution_gateway is None
