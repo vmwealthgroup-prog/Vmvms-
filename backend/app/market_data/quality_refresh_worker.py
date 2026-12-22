@@ -55,7 +55,8 @@ class MarketQualityRefreshWorker:
             return
         if self._stop_event is not None:
             self._stop_event.set()
-        task.cancel()
+        # Do not cancel an in-flight asyncio.to_thread call: cancellation would
+        # leave its network worker running after this task appeared stopped.
         try:
             await task
         except asyncio.CancelledError:

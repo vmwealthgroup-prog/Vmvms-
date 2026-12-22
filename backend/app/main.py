@@ -484,6 +484,8 @@ async def stream_market_ticks(websocket: WebSocket):
 @app.post("/api/kotak/login")
 async def kotak_login(payload: KotakLoginInput, request: Request):
     require_local_request(request)
+    if quality_refresh_worker is not None:
+        await quality_refresh_worker.stop()
     await kotak_sfeed.stop()
     try:
         kotak_sessions.start_login(consumer_key=payload.consumer_key,
