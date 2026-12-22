@@ -89,6 +89,7 @@ export default function DashboardPage() {
   const [orders, setOrders] = useState<PaperOrder[]>([]);
   const [history, setHistory] = useState<CandleSymbol[]>([]);
   const [apiOnline, setApiOnline] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [lastRefresh, setLastRefresh] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
@@ -125,23 +126,26 @@ export default function DashboardPage() {
   const [autoTradeAvailable, setAutoTradeAvailable] = useState(false);
 
   const refresh = useCallback(async () => {
-    try {
-      const [health, state, book, orderBook, candleState] = await Promise.all([
-        api<{ status: string }>("/api/health"),
-        api<ApiStatus>("/api/status"),
-        api<Portfolio>("/api/paper/portfolio"),
-        api<PaperOrder[]>("/api/paper/orders"),
-        api<{ symbols?: CandleSymbol[] }>("/api/market-data/history/status"),
-      ]);
-      setApiOnline(health.status === "ok");
-      setStatus(state);
-      setPortfolio(book);
-      setOrders(Array.isArray(orderBook) ? orderBook : []);
-      setHistory(candleState.symbols ?? []);
-      setLastRefresh(new Date().toISOString());
-    } catch {
-      setApiOnline(false);
-    }
+    const checks = await Promise.all([
+      api<{ status: string }>("/api/health").then(data => ({ name: "health", ok: true as const, data })).catch(error => ({ name: "health", ok: false as const, error })),
+      api<ApiStatus>("/api/status").then(data => ({ name: "status", ok: true as const, data })).catch(error => ({ name: "status", ok: false as const, error })),
+      api<Portfolio>("/api/paper/portfolio").then(data => ({ name: "paper portfolio", ok: true as const, data })).catch(error => ({ name: "paper portfolio", ok: false as const, error })),
+      api<PaperOrder[]>("/api/paper/orders").then(data => ({ name: "paper orders", ok: true as const, data })).catch(error => ({ name: "paper orders", ok: false as const, error })),
+      api<{ symbols?: CandleSymbol[] }>("/api/market-data/history/status").then(data => ({ name: "market history", ok: true as const, data })).catch(error => ({ name: "market history", ok: false as const, error })),
+    ]);
+
+    const [health, state, book, orderBook, candleState] = checks;
+    setApiOnline(health.ok && health.data.status === "ok");
+    if (state.ok) setStatus(state.data);
+    if (book.ok) setPortfolio(book.data);
+    if (orderBook.ok) setOrders(Array.isArray(orderBook.data) ? orderBook.data : []);
+    if (candleState.ok) setHistory(candleState.data.symbols ?? []);
+
+    const failures = checks.filter((item): item is Extract<typeof item, { ok: false }> => !item.ok);
+    setApiError(failures.length
+      ? failures.map(item => `${item.name}: ${item.error instanceof Error ? item.error.message : "request failed"}`).join(" · ")
+      : null);
+    setLastRefresh(new Date().toISOString());
   }, []);
 
   useEffect(() => {
@@ -352,6 +356,7 @@ export default function DashboardPage() {
       </div>
 
       {toast && <div className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-[11px] ${toast.kind === "error" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : toast.kind === "success" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-slate-600 bg-slate-800 text-slate-200"}`}><span className="flex items-center gap-2">{toast.kind === "error" ? <AlertTriangle size={14}/> : <Check size={14}/>}{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>}
+      {apiError && <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-[10px] leading-5 text-amber-200"><span className="font-semibold">API diagnostics:</span> {apiError}</div>}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="Market feed" value={feed?.state?.toUpperCase() ?? "STOPPED"} note={feed?.stale ? "Last message is stale" : `${feed?.subscribed_instruments ?? 0} subscribed instruments`} accent={feedHealthy ? "text-emerald-300" : "text-amber-300"}/>
