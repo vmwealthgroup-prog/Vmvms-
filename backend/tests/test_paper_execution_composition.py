@@ -1,8 +1,8 @@
-from unittest.mock import Mock
-
 import pytest
 
 from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.execution_gateway import ExecutionSource, PaperExecutionCommand
+from backend.app.execution.protocol import OrderSide
 from backend.app.execution.intent_store import SQLiteOrderIntentStore
 from backend.app.execution.journal import SQLitePaperOrderStore
 from backend.app.execution.paper_execution_composition import (
@@ -35,8 +35,13 @@ def test_composition_uses_one_database_and_keeps_all_order_sources_off(tmp_path)
     assert components.service.portfolio is components.portfolio
     assert components.service.risk_ledger is components.risk_ledger
     assert components.gateway.live_execution_available is False
+    command = PaperExecutionCommand(
+        intent_id="manual-check", symbol="RELIANCE", side=OrderSide.BUY,
+        quantity=1, entry_reference=100, stop_price=95, target_price=110,
+        source=ExecutionSource.MANUAL, human_approved=True,
+    )
     with pytest.raises(RuntimeError, match="Manual paper order entry is disabled"):
-        components.gateway.execute(Mock())
+        components.gateway.execute(command)
     assert broker.entries_paused is True
 
 
