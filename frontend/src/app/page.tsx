@@ -44,8 +44,21 @@ type PaperOrder = {
 };
 type Toast = { kind: "success" | "error" | "info"; message: string };
 
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\\/$/, "");
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { ...init, cache: "no-store", headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+  const method = (init?.method ?? "GET").toUpperCase();
+  const csrf = typeof window !== "undefined" ? window.sessionStorage.getItem("vm_operator_csrf") : null;
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      ...(csrf && !["GET", "HEAD", "OPTIONS"].includes(method) ? { "X-CSRF-Token": csrf } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`;
@@ -92,6 +105,9 @@ export default function DashboardPage() {
   const [lastRefresh, setLastRefresh] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
+  const [operatorAuthenticated, setOperatorAuthenticated] = useState(false);
+  const [operatorPassword, setOperatorPassword] = useState("");
+  const [operatorBusy, setOperatorBusy] = useState(false);
 
   const [consumerKey, setConsumerKey] = useState("");
   const [mobile, setMobile] = useState("");
@@ -145,6 +161,18 @@ export default function DashboardPage() {
       setLastRefresh(new Date().toISOString());
     } catch {
       setApiOnline(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const csrf = window.sessionStorage.getItem("vm_operator_csrf");
+    if (csrf) {
+      api<{ authenticated: boolean }>("/api/auth/me")
+        .then(result => setOperatorAuthenticated(result.authenticated === true))
+        .catch(() => {
+          window.sessionStorage.removeItem("vm_operator_csrf");
+          setOperatorAuthenticated(false);
+        });
     }
   }, []);
 
@@ -218,6 +246,37 @@ export default function DashboardPage() {
   }, []);
 
   const notify = (kind: Toast["kind"], message: string) => setToast({ kind, message });
+
+  const operatorLogin = async () => {
+    setOperatorBusy(true);
+    try {
+      const result = await api<{ authenticated: boolean; csrf_token: string }>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ password: operatorPassword }),
+      });
+      window.sessionStorage.setItem("vm_operator_csrf", result.csrf_token);
+      setOperatorAuthenticated(true);
+      setOperatorPassword("");
+      notify("success", "Operator session authenticated.");
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Operator login failed.");
+    } finally {
+      setOperatorBusy(false);
+    }
+  };
+
+  const operatorLogout = async () => {
+    setOperatorBusy(true);
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Logout failed.");
+    } finally {
+      window.sessionStorage.removeItem("vm_operator_csrf");
+      setOperatorAuthenticated(false);
+      setOperatorBusy(false);
+    }
+  };
   const run = async (key: string, action: () => Promise<void>) => {
     setBusy(key);
     setToast(null);
@@ -344,6 +403,7 @@ export default function DashboardPage() {
           <StatusPill good={apiOnline}>{apiOnline ? "API ONLINE" : "API OFFLINE"}</StatusPill>
           <StatusPill good={kotakConnected}>{kotakConnected ? "KOTAK SESSION" : "KOTAK DISCONNECTED"}</StatusPill>
           <StatusPill good={feedHealthy}>{feedHealthy ? "FEED STREAMING" : "FEED NOT READY"}</StatusPill>
+          {operatorAuthenticated ? <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2 py-1"><StatusPill good>OPERATOR AUTHENTICATED</StatusPill><button type="button" disabled={operatorBusy} onClick={() => void operatorLogout()} className="text-[10px] text-slate-300 hover:text-white disabled:opacity-50">{operatorBusy ? "…" : "Logout"}</button></div> : <form onSubmit={event => { event.preventDefault(); void operatorLogin(); }} className="flex items-center gap-1"><input type="password" value={operatorPassword} onChange={event => setOperatorPassword(event.target.value)} placeholder="Operator password" autoComplete="current-password" className="w-36 rounded-lg border border-[#29413e] bg-[#07110f] px-2 py-2 text-[10px] text-white outline-none focus:border-orange-400"/><button type="submit" disabled={operatorBusy || !operatorPassword} className="rounded-lg border border-orange-500/30 bg-orange-500/10 px-2.5 py-2 text-[10px] font-semibold text-orange-200 disabled:opacity-40">{operatorBusy ? "…" : "Operator login"}</button></form>}
           <button onClick={() => void refresh()} className="rounded-lg border border-[#29443e] p-2 text-slate-400 hover:text-white" title="Refresh status"><RefreshCw size={15}/></button>
         </div>
       </div>
@@ -477,10 +537,10 @@ export default function DashboardPage() {
             <div className="flex items-start gap-2 text-[10px] leading-5 text-amber-100"><ShieldCheck size={14} className="mt-0.5 shrink-0"/>Live trading cannot be enabled. Automatic execution can only be enabled for paper mode after the backend confirms the scanner, quality gates and risk-protected paper pipeline are released.</div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[9px] text-slate-500">{strategySaved ? "Saved configuration available" : "Not saved yet"}</span>
-              <button type="button" onClick={saveStrategyConfig} disabled={Boolean(busy) || !selectedKeys.length} className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-[10px] font-semibold text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50">{busy === "strategy-save" ? "Saving…" : "Save Strategy Settings"}</button>
+              <button type="button" onClick={saveStrategyConfig} disabled={Boolean(busy) || !selectedKeys.length || !operatorAuthenticated} title={!operatorAuthenticated ? "Login as operator to save strategy settings" : undefined} className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-[10px] font-semibold text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50">{busy === "strategy-save" ? "Saving…" : "Save Strategy Settings"}</button>
             </div>
           </div>
-          <p className="text-[9px] leading-4 text-slate-600">Strategy settings are saved in the local SQLite database and restored when the dashboard reloads. Live order placement remains hard-locked. Automatic order execution stays OFF until the paper execution pipeline is fully released and validated.</p>
+          <p className="text-[9px] leading-4 text-slate-600">{!operatorAuthenticated ? "Operator login is required for privileged settings changes. " : ""}Strategy settings are saved in the local SQLite database and restored when the dashboard reloads. Live order placement remains hard-locked. Automatic order execution stays OFF until the paper execution pipeline is fully released and validated.</p>
         </div>
       </Section>
 
