@@ -67,3 +67,18 @@ def test_login_rejects_cross_origin_requests():
         headers={"Origin": "https://attacker.example"},
     )
     assert response.status_code == 403
+
+
+def test_login_rejects_dns_rebinding_host_even_when_origin_matches():
+    auth = OperatorAuthenticator(
+        password_hash=hash_operator_password("correct horse battery staple", salt=b"0123456789abcdef"),
+        session_secret="w" * 48,
+        session_ttl_seconds=300,
+    )
+    client = make_client(auth)
+    response = client.post(
+        "/api/auth/login",
+        json={"password": "correct horse battery staple"},
+        headers={"Origin": "https://attacker.example", "Host": "attacker.example"},
+    )
+    assert response.status_code == 403
