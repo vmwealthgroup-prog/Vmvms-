@@ -5,6 +5,7 @@ configured, so restart recovery never silently drops an active stop or target.
 """
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, replace
 from math import isfinite
 from pathlib import Path
@@ -24,6 +25,7 @@ class ProtectiveExit:
     target_price: float
     exit_order_id: str | None = None
     completed: bool = False
+    completed_at: datetime | None = None
 
 
 class PaperProtectiveExitManager:
@@ -73,10 +75,20 @@ class PaperProtectiveExitManager:
                     target_price REAL NOT NULL,
                     exit_order_id TEXT,
                     completed INTEGER NOT NULL DEFAULT 0,
-                    payload TEXT NOT NULL
+                    payload TEXT NOT NULL,
+                    completed_at_utc TEXT
                 )
                 """
             )
+            columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(paper_protective_exits)"
+                ).fetchall()
+            }
+            if "completed_at_utc" not in columns:
+                connection.execute(
+                    "ALTER TABLE paper_protective_exits ADD COLUMN completed_at_utc TEXT"
+                )
 
     @staticmethod
     def _encode(plan: ProtectiveExit) -> str:
@@ -88,6 +100,7 @@ class PaperProtectiveExitManager:
             "target_price": plan.target_price,
             "exit_order_id": plan.exit_order_id,
             "completed": plan.completed,
+            "completed_at": plan.completed_at.astimezone(timezone.utc).isoformat() if plan.completed_at else None,
         }, sort_keys=True, separators=(",", ":"))
 
     @staticmethod
@@ -100,6 +113,7 @@ class PaperProtectiveExitManager:
             target_price=float(item["target_price"]),
             exit_order_id=item["exit_order_id"],
             completed=bool(item["completed"]),
+            completed_at=(datetime.fromisoformat(item["completed_at"]) if item.get("completed_at") else None),
         )
 
     def _load_plans(self) -> list[ProtectiveExit]:
@@ -126,12 +140,13 @@ class PaperProtectiveExitManager:
                     """
                     INSERT INTO paper_protective_exits
                     (entry_order_id, symbol, entry_side, stop_price,
-                     target_price, exit_order_id, completed, payload)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     target_price, exit_order_id, completed, payload, completed_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (plan.entry_order_id, plan.symbol, plan.entry_side.value,
                      plan.stop_price, plan.target_price, plan.exit_order_id,
-                     int(plan.completed), encoded),
+                     int(plan.completed), encoded,
+                     plan.completed_at.astimezone(timezone.utc).isoformat() if plan.completed_at else None),
                 )
             else:
                 immutable = (
@@ -148,12 +163,20 @@ class PaperProtectiveExitManager:
                 connection.execute(
                     """
                     UPDATE paper_protective_exits
-                    SET exit_order_id = ?, completed = ?, payload = ?
+                    SET exit_order_id = ?, completed = ?, payload = ?, completed_at_utc = ?
                     WHERE entry_order_id = ?
                     """,
                     (plan.exit_order_id, int(plan.completed), encoded,
+                     plan.completed_at.astimezone(timezone.utc).isoformat() if plan.completed_at else None,
                      plan.entry_order_id),
                 )
+
+    def list_plans(self) -> list[ProtectiveExit]:
+        """Return durable protective lifecycle records for recovery."""
+        return list(self._protections.values())
+
+    def get_plan(self, entry_order_id: str) -> ProtectiveExit | None:
+        return self._protections.get(entry_order_id)
 
     def register(
         self, entry_order_id: str, stop_price: float, target_price: float,
@@ -270,6 +293,8 @@ class PaperProtectiveExitManager:
                 entry_side=plan.entry_side, stop_price=plan.stop_price,
                 target_price=plan.target_price, exit_order_id=exit_order.order_id,
                 completed=final_position.signed_quantity == 0,
+                completed_at=(candle.timestamp + timedelta(minutes=5)).astimezone(timezone.utc)
+                if final_position.signed_quantity == 0 else None,
             )
             self._save_plan(updated_plan)
             self._protections[entry_id] = updated_plan

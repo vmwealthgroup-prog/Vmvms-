@@ -11,6 +11,7 @@ from backend.app.execution.paper_execution_plans import (
 from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.paper_signal_execution import PaperSignalExecutionService
 from backend.app.execution.protective_exits import PaperProtectiveExitManager
+from backend.app.execution.risk_ledger import SQLitePaperRiskLedger
 from backend.app.execution.protocol import OrderSide
 from backend.app.market_data.models import Candle
 from backend.app.strategy.risk import RiskConfig, RiskContext
@@ -23,8 +24,10 @@ def make_service(database):
     portfolio = PaperPortfolio(broker=broker, journal=orders)
     protection = PaperProtectiveExitManager(portfolio)
     plans = SQLitePaperEntryPlanStore(database)
+    risk_ledger = SQLitePaperRiskLedger(database)
     return PaperSignalExecutionService(
-        portfolio=portfolio, protective_exits=protection, plans=plans
+        portfolio=portfolio, protective_exits=protection, plans=plans,
+        risk_ledger=risk_ledger,
     )
 
 
@@ -101,6 +104,23 @@ def test_partial_fill_is_protected_and_recovered_after_restart(tmp_path):
     assert events[0]["reason"] == "STOP_LOSS"
     assert recovered.portfolio.get_position("RELIANCE").signed_quantity == 0
     assert recovered.plans.get(plan.signal_id).state is PaperPlanState.COMPLETED
+
+    closed = recovered.risk_ledger.snapshot(
+        as_of=datetime(2026, 12, 22, 9, 40, tzinfo=timezone.utc)
+    )
+    assert closed.closed_trade_count == 1
+    assert closed.daily_realized_pnl == pytest.approx(-12.0)
+    assert closed.consecutive_losses == 1
+
+    # Restart replays the completed protective lifecycle without duplicating
+    # the outcome, including the crash-recovery path after the plan is complete.
+    restarted = make_service(database)
+    replayed = restarted.risk_ledger.snapshot(
+        as_of=datetime(2026, 12, 22, 9, 40, tzinfo=timezone.utc)
+    )
+    assert replayed.closed_trade_count == 1
+    assert replayed.daily_realized_pnl == pytest.approx(-12.0)
+    assert replayed.consecutive_losses == 1
 
 
 def test_plan_levels_are_immutable_for_replayed_signal(tmp_path):
