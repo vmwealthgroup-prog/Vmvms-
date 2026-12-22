@@ -48,11 +48,11 @@ def test_session_requires_csrf_token_and_logout_clears_cookie():
     client = make_client(auth)
     login = client.post("/api/auth/login", json={"password": "correct horse battery staple"}, headers=headers())
     csrf = login.json()["csrf_token"]
-    assert client.get("/api/auth/me").status_code == 401
-    assert client.get("/api/auth/me", headers={"x-csrf-token": csrf}).status_code == 200
+    assert client.get("/api/auth/me", headers=headers()).status_code == 401
+    assert client.get("/api/auth/me", headers={**headers(), "x-csrf-token": csrf}).status_code == 200
     logout = client.post("/api/auth/logout", headers={**headers(), "x-csrf-token": csrf})
     assert logout.status_code == 200
-    assert client.get("/api/auth/me", headers={"x-csrf-token": csrf}).status_code == 401
+    assert client.get("/api/auth/me", headers={**headers(), "x-csrf-token": csrf}).status_code == 401
 
 
 def test_login_rejects_cross_origin_requests():
@@ -79,11 +79,10 @@ def test_login_rejects_dns_rebinding_host_even_when_origin_matches():
     client = make_client(auth)
     response = client.post(
         "/api/auth/login",
-        json={"password": "correct horse battery staple"},
+        json={"password": "long-enough-password"},
         headers={"Origin": "https://attacker.example", "Host": "attacker.example"},
     )
     assert response.status_code == 403
-
 
 
 def test_login_accepts_explicitly_configured_dashboard_origin():
