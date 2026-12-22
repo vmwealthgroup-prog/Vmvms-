@@ -275,11 +275,19 @@ class PaperSignalExecutionService:
                 broker.pause_entries()
                 raise RuntimeError("Paper plan references a missing order")
             if order.filled_quantity > 0:
-                self.protective_exits.register(
+                protection = self.protective_exits.register(
                     plan.order_id, stop_price=plan.stop_price,
                     target_price=plan.target_price,
                 )
-                if plan.state is PaperPlanState.SUBMITTED:
+                if protection.completed and protection.exit_order_id:
+                    if self.portfolio.get_position(plan.symbol).signed_quantity != 0:
+                        broker.pause_entries()
+                        raise RuntimeError(
+                            "Completed protective exit does not reconcile to a flat position"
+                        )
+                    if plan.state is PaperPlanState.PROTECTED:
+                        self.plans.set_state(plan.signal_id, PaperPlanState.COMPLETED)
+                elif plan.state is PaperPlanState.SUBMITTED:
                     self.plans.set_state(plan.signal_id, PaperPlanState.PROTECTED)
             elif plan.state in {PaperPlanState.PROTECTED, PaperPlanState.COMPLETED}:
                 broker.pause_entries()
