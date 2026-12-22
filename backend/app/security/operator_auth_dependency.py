@@ -1,6 +1,7 @@
 """FastAPI dependency for authenticated, CSRF-protected operator actions."""
 from __future__ import annotations
 
+import ipaddress
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
@@ -13,6 +14,14 @@ def require_operator_session(request: Request) -> None:
     auth = getattr(request.app.state, "operator_authenticator", None)
     if auth is None:
         raise HTTPException(status_code=503, detail="Operator authentication is not configured.")
+
+    client_host = request.client.host if request.client else ""
+    try:
+        client_is_local = ipaddress.ip_address(client_host).is_loopback
+    except ValueError:
+        client_is_local = client_host == "testclient"
+    if not client_is_local:
+        raise HTTPException(status_code=403, detail="Operator actions are local-only.")
 
     host = request.headers.get("host", "")
     host_name = urlsplit("//" + host).hostname
