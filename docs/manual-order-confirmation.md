@@ -62,3 +62,29 @@ The dashboard must never call the Kotak SDK directly. Manual and strategy-origin
 - Only confirmed fills update positions and P&L.
 - User can distinguish PAPER and LIVE in every order, position and audit view.
 - Automated tests prove live execution is unavailable by default and no live SDK call occurs in PAPER mode.
+
+## Kotak Neo SDK contract review (22 December 2026)
+
+The official Kotak Neo Python SDK documentation confirms these client methods:
+
+- `client.place_order(...)` accepts `exchange_segment`, `product`, `price`, `order_type`, `quantity`, `validity`, `trading_symbol`, `transaction_type`, and optional `amo`, `disclosed_quantity`, `trigger_price`, and `tag`.
+- `client.order_report()` returns the order book; `client.order_report(order_id=...)` retrieves one order.
+- The documented order acknowledgement includes `nOrdNo`, `stat`, and `stCode`. An acknowledgement is not proof of execution; the order book/trade report must be reconciled for status and fills.
+- The REST API uses the active authenticated session and broker-provided base URL/session credentials. The official SDK abstracts those details. VM-VMS must not manually construct or log session headers/tokens.
+- Instrument mapping must use the exact exchange segment and trading symbol from the current Kotak scrip master. Do not infer an exchange segment from a display symbol.
+- The SDK docs describe market, limit and stop order types, and allowed product/validity values. The app must validate these against the selected instrument and exchange before a future submission.
+- The SDK documentation says market protection is sent as zero by the Python helper; this must be reviewed before relying on market orders in a live release.
+- Kotak's REST trading API documentation states bracket and cover orders have been discontinued on Trade APIs since 1 April 2026. VM-VMS must not build a live order workflow that depends on those order types.
+
+### Implementation decision
+
+The existing session manager creates the official SDK client and retains it after TOTP + MPIN validation, so the future adapter can receive that authenticated client through dependency injection. However, this is currently a market-data session lifecycle, not a production-ready trading authorization boundary.
+
+Before enabling the adapter, separately verify the installed SDK version and runtime signatures against the pinned dependency, confirm the returned session is a trade-enabled session, and add contract tests with a fake client. Then add persistent order intents/idempotency, pre-submit risk checks, post-submit order reconciliation, and authenticated local dashboard controls. Do not call `place_order` from this documentation-only step.
+
+### Official references reviewed
+
+- Kotak Neo Python SDK `place_order`: https://github.com/Kotak-Neo/kotak-neo-python/blob/main/docs/functions/orders/place_order.md
+- Kotak Neo Python SDK `order_report`: https://github.com/Kotak-Neo/kotak-neo-python/blob/main/docs/functions/orders/order_report.md
+- Kotak Neo REST trading API fields and response: https://github.com/Kotak-Neo/Kotak-Neo/blob/main/docs/trading-apis.md
+- Kotak Neo REST order report API: https://github.com/Kotak-Neo/Kotak-Neo/blob/main/docs/order-report-apis.md
