@@ -30,7 +30,8 @@ def require_operator_session(request: Request) -> None:
 
     origin = request.headers.get("origin")
     expected_origin = f"{request.url.scheme}://{host}"
-    if not origin or origin.rstrip("/") != expected_origin.rstrip("/"):
+    allowed = getattr(request.app.state, "operator_allowed_origins", set())
+    if not origin or (origin.rstrip("/") != expected_origin.rstrip("/") and origin.rstrip("/") not in allowed):
         raise HTTPException(status_code=403, detail="Request origin is not allowed.")
 
     token = request.cookies.get(COOKIE_NAME)
