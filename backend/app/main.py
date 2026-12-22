@@ -903,32 +903,69 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
                 downloader.close()
 
     results = []
-    for key in payload.keys:
-        symbol = key
-        instrument = resolved_by_key.get(key)
-        if instrument is not None:
-            symbol = instrument.symbol
-        if instrument is not None and turnover_prefetch_error is not None:
-            results.append({
-                "key": key, "symbol": symbol, "status": "not_ready",
-                "http_status": 502, "reason": turnover_prefetch_error,
-            })
-            continue
+    quote_by_token = {}
+    quote_fetch_error = None
+    valid_instruments = list(resolved_by_key.values())
+    if valid_instruments and turnover_prefetch_error is None:
         try:
-            result = refresh_market_quality(
-                MarketQualityRefreshInput(
-                    key=key,
-                    turnover_from_date=payload.turnover_from_date,
-                    turnover_to_date=payload.turnover_to_date,
-                    minimum_turnover_sessions=payload.minimum_turnover_sessions,
-                ),
-                request,
+            provider = KotakNeoMarketData(kotak_sessions.client)
+            quote_rows = provider.fetch_normalized_quotes([
+                {"instrument_token": item.token, "exchange_segment": "nse_cm"}
+                for item in valid_instruments
+            ])
+            quote_by_token = {
+                str(row.get("instrument_token")): row
+                for row in quote_rows
+                if row.get("instrument_token") is not None
+            }
+        except Exception:
+            quote_fetch_error = "Kotak batch quote request failed; no quote values were inferred."
+
+    for key in payload.keys:
+        instrument = resolved_by_key.get(key)
+        symbol = instrument.symbol if instrument is not None else key
+        try:
+            if instrument is None:
+                raise HTTPException(status_code=422, detail="Selected key is not a validated NSE cash equity.")
+            if turnover_prefetch_error is not None:
+                raise HTTPException(status_code=502, detail=turnover_prefetch_error)
+            if quote_fetch_error is not None:
+                raise HTTPException(status_code=502, detail=quote_fetch_error)
+            quote = quote_by_token.get(str(instrument.token))
+            if quote is None:
+                raise HTTPException(status_code=502, detail="Kotak batch quote omitted this instrument.")
+            if any(quote.get(field) is None for field in ("observed_at", "daily_move_pct", "bid", "ask")):
+                raise HTTPException(status_code=409, detail="Kotak quote is missing timestamp, daily move or best bid/ask.")
+            history = market_candle_store.get(symbol)
+            if len(history) < 201:
+                raise HTTPException(status_code=409, detail="At least 201 completed 5-minute candles are required.")
+            rvol_result = calculate_relative_volume(history, lookback_sessions=20, minimum_sessions=10)
+            if rvol_result is None:
+                raise HTTPException(status_code=409, detail="RVOL unavailable: need at least 10 prior sessions with the matching 5-minute time slot.")
+            turnover_rows = nse_turnover_cache.get(
+                symbol, "EQ", payload.turnover_from_date, payload.turnover_to_date
             )
+            if turnover_rows is None:
+                raise HTTPException(status_code=409, detail="NSE turnover cache is unavailable for this instrument.")
+            average_turnover = average_actual_turnover(
+                turnover_rows, minimum_sessions=payload.minimum_turnover_sessions
+            )
+            if average_turnover is None:
+                raise HTTPException(status_code=409, detail="NSE-reported average turnover unavailable: insufficient actual trading sessions.")
+            observed_at = datetime.fromisoformat(quote["observed_at"])
+            snapshot = MarketQualitySnapshot(
+                symbol=symbol, observed_at=observed_at,
+                source="kotak_batch_quote+nse_bhavcopy+completed_5m_rvol",
+                daily_move_pct=float(quote["daily_move_pct"]),
+                rvol=float(rvol_result.rvol), bid=float(quote["bid"]),
+                ask=float(quote["ask"]), average_turnover=float(average_turnover),
+            )
+            market_quality_store.update(snapshot)
             results.append({
-                "key": key, "symbol": result["symbol"], "status": "ready",
-                "rvol": result["rvol"], "spread_pct": result["spread_pct"],
-                "average_turnover": result["average_turnover"],
-                "observed_at": result["observed_at"],
+                "key": key, "symbol": symbol, "status": "ready",
+                "rvol": snapshot.rvol, "spread_pct": snapshot.spread_pct,
+                "average_turnover": snapshot.average_turnover,
+                "observed_at": snapshot.observed_at.isoformat(),
             })
         except HTTPException as exc:
             detail = exc.detail if isinstance(exc.detail, str) else "Quality inputs unavailable."
@@ -947,6 +984,8 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
         "requested": len(payload.keys), "ready": ready,
         "not_ready": len(results) - ready, "results": results,
         "turnover_fetch_mode": "single_full_market_archive_pass" if missing_turnover else "cache",
+        "quote_fetch_mode": "single_batch_request" if valid_instruments else "none",
+        "quote_fetch_failed": quote_fetch_error is not None,
         "turnover_prefetch_failed": turnover_prefetch_error is not None,
         "sequential": True, "scanner_connected": False,
         "live_execution_enabled": False,
