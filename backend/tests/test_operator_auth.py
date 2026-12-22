@@ -43,5 +43,5 @@ def test_invalid_credentials_do_not_issue_session():
 
 def test_authenticator_requires_strong_session_secret():
     encoded = hash_operator_password("correct horse battery staple", salt=b"0123456789abcdef")
-    with pytest.raises(ValueError, match="32+ character"):
+    with pytest.raises(ValueError, match=r"32\\+ character"):
         OperatorAuthenticator(password_hash=encoded, session_secret="weak")
