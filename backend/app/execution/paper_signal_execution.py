@@ -15,14 +15,15 @@ from backend.app.execution.paper_execution_plans import (
 from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.protective_exits import PaperProtectiveExitManager
 from backend.app.execution.protocol import OrderSide
-from backend.app.strategy.risk import RiskDecision
+from backend.app.market_data.models import Candle
+from backend.app.strategy.risk import RiskConfig, RiskContext, TradeDirection, assess_trade
 
 
 class PaperSignalExecutionService:
-    """Coordinate risk-approved paper orders, fills and protective plans.
+    """Coordinate risk-checked paper orders, fills and protective plans.
 
-    No live broker adapter is accepted. The caller must supply an approved
-    RiskDecision; this service independently enforces its approved quantity.
+    No live broker adapter is accepted. This service evaluates the risk
+    context itself immediately before reserving and submitting a paper order.
     """
 
     def __init__(
@@ -63,17 +64,26 @@ class PaperSignalExecutionService:
     def submit_approved_signal(
         self, *, signal_id: str, symbol: str, side: OrderSide,
         quantity: int, entry_reference: float, stop_price: float,
-        target_price: float, risk_decision: RiskDecision,
+        target_price: float, risk_context: RiskContext,
+        risk_config: RiskConfig,
     ) -> tuple[PaperEntryPlan, object]:
-        """Reserve immutable risk/protection metadata before paper submission."""
-        if not isinstance(risk_decision, RiskDecision) or not risk_decision.approved:
-            raise ValueError("A risk-approved decision is required")
+        """Evaluate risk, then reserve metadata before paper order submission."""
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
             raise ValueError("Quantity must be a positive integer")
-        if quantity > risk_decision.quantity:
-            raise ValueError("Requested quantity exceeds the risk-approved quantity")
         if side not in {OrderSide.BUY, OrderSide.SELL}:
             raise ValueError("Unsupported paper order side")
+        if self.portfolio.broker.entries_paused:
+            raise ValueError("Paper entries are paused by the kill switch")
+        direction = TradeDirection.LONG if side is OrderSide.BUY else TradeDirection.SHORT
+        decision = assess_trade(
+            symbol=symbol, direction=direction, entry_price=entry_reference,
+            stop_price=stop_price, target_price=target_price,
+            context=risk_context, config=risk_config,
+        )
+        if not decision.approved:
+            raise ValueError(decision.reason)
+        if quantity > decision.quantity:
+            raise ValueError("Requested quantity exceeds the current risk-approved quantity")
 
         key = self._idempotency_key(signal_id)
         plan, _created = self.plans.reserve(
@@ -116,7 +126,7 @@ class PaperSignalExecutionService:
         self.plans.set_state(signal_id, PaperPlanState.PROTECTED)
         return position
 
-    def process_completed_candle(self, candle):
+    def process_completed_candle(self, candle: Candle):
         """Run paper-only protective exits and persist completed plan states."""
         events = self.protective_exits.process_completed_candle(candle)
         for plan in self.plans.list_plans():
