@@ -180,3 +180,51 @@ def test_risk_rejects_invalid_risk_configuration(config):
             entry_price=100, stop_price=98, target_price=104,
             context=context(), config=config,
         )
+
+
+
+def test_position_sizing_reserves_round_trip_costs_inside_risk_budget():
+    decision = assess_trade(
+        symbol="ABC", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=104,
+        context=context(start_of_day_equity=100000),
+        config=RiskConfig(risk_per_trade_pct=0.25),
+        estimated_cost_per_unit=0.5,
+    )
+    # ₹250 risk budget / (₹2 stop distance + ₹0.50 estimated costs).
+    assert decision.approved
+    assert decision.quantity == 100
+    assert decision.quantity * (2 + 0.5) <= decision.allowed_risk_amount
+
+
+def test_position_sizing_uses_only_remaining_daily_loss_capacity():
+    decision = assess_trade(
+        symbol="ABC", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=104,
+        context=context(
+            start_of_day_equity=100000,
+            realized_pnl=-900,
+        ),
+        config=RiskConfig(
+            risk_per_trade_pct=0.25,
+            max_daily_loss_pct=1.0,
+        ),
+    )
+    # Daily cap ₹1,000; only ₹100 remains after realized losses.
+    assert decision.approved
+    assert decision.allowed_risk_amount == 100
+    assert decision.quantity == 50
+    assert decision.quantity * 2 <= 100
+
+
+def test_position_sizing_rejects_when_remaining_daily_capacity_cannot_cover_one_lot():
+    decision = assess_trade(
+        symbol="NIFTY27JAN27000CE", direction=TradeDirection.LONG,
+        entry_price=100, stop_price=98, target_price=104,
+        context=context(start_of_day_equity=100000, realized_pnl=-950),
+        config=RiskConfig(max_daily_loss_pct=1.0),
+        lot_size=30,
+    )
+    assert not decision.approved
+    assert decision.quantity == 0
+    assert "insufficient" in decision.reason.lower()

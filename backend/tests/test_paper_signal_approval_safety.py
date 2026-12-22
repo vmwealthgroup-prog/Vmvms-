@@ -30,3 +30,40 @@ def test_signal_api_explicitly_reports_no_orders_and_live_execution_disabled():
 
     assert data["orders_placed"] == 0
     assert data["live_execution_enabled"] is False
+
+
+
+def test_strategy_config_api_reports_automatic_execution_unavailable():
+    client = TestClient(app)
+
+    response = client.get("/api/strategy/config")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["auto_trade_available"] is False
+    assert data["live_execution_enabled"] is False
+
+
+def test_strategy_config_api_rejects_auto_execution_until_release():
+    client = TestClient(app)
+    response = client.put("/api/strategy/config", json={
+        "instrument_type": "STOCK",
+        "instrument_key": "NSE:RELIANCE",
+        "strategy": "momentum_pullback",
+        "timeframe": "5m",
+        "quantity": 1,
+        "stop_loss_pct": 1,
+        "target_r_multiple": 2,
+        "trailing_stop_enabled": True,
+        "trading_start": "09:30",
+        "trading_end": "15:00",
+        "risk_per_trade_pct": 0.25,
+        "max_daily_loss_rupees": 1000,
+        "max_open_positions": 2,
+        "execution_destination": "PAPER",
+        "auto_trade_enabled": True,
+    })
+
+    assert response.status_code == 422
+    assert client.get("/api/status").json()["live_trading_enabled"] is False
+    assert client.get("/api/status").json()["live_order_adapter_enabled"] is False

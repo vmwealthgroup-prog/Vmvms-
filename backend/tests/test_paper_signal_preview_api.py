@@ -107,3 +107,65 @@ def test_paper_signal_preview_is_local_only(monkeypatch):
         json={"signal_id": record.signal_id, "side": "BUY"},
     )
     assert response.status_code == 403
+
+
+
+def test_paper_sell_preview_uses_bid_and_places_no_order(monkeypatch):
+    now = datetime.now(timezone.utc)
+    signal = StrategySignal(
+        symbol="RELIANCE",
+        side=SignalSide.SELL,
+        candle_timestamp=now.isoformat(),
+        trigger_price=99.0,
+        invalidation_price=101.0,
+        rvol=2.5,
+        reason="completed 5m bearish momentum-pullback confirmation",
+    )
+    lifecycle = SignalLifecycle(ttl_bars=2)
+    record = lifecycle.register(signal)
+    monkeypatch.setattr(main, "signal_lifecycle", lifecycle)
+    monkeypatch.setattr(main, "signal_lifecycle_store", SimpleNamespace(save=lambda _value: None))
+    quality = MarketQualityStore(max_age_seconds=30)
+    quality.update(MarketQualitySnapshot(
+        symbol="RELIANCE", observed_at=now, source="KOTAK_NEO",
+        daily_move_pct=-1.2, rvol=2.5, bid=99.8, ask=100.0,
+        average_turnover=100000000.0,
+    ))
+    monkeypatch.setattr(main, "market_quality_store", quality)
+    monkeypatch.setattr(
+        main, "strategy_config_store",
+        SimpleNamespace(get=lambda: {"target_r_multiple": 2.0}),
+    )
+    before = main.paper_broker.list_orders()
+
+    response = TestClient(main.app).post(
+        "/api/paper/signal-preview",
+        json={"signal_id": record.signal_id, "side": "SELL"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entry_reference"] == 99.8
+    assert data["stop_reference"] == 101.0
+    assert round(data["target_reference"], 2) == 97.4
+    assert data["preview_only"] is True
+    assert data["order_submitted"] is False
+    assert data["can_submit"] is False
+    assert main.paper_broker.list_orders() == before
+
+
+def test_paper_signal_preview_rejects_target_below_minimum_reward_risk(monkeypatch):
+    setup_preview(monkeypatch)
+    monkeypatch.setattr(
+        main, "strategy_config_store",
+        SimpleNamespace(get=lambda: {"target_r_multiple": 1.0}),
+    )
+
+    response = TestClient(main.app).post(
+        "/api/paper/signal-preview",
+        json={"signal_id": main.signal_lifecycle.snapshot()[0]["signal_id"], "side": "BUY"},
+    )
+
+    assert response.status_code == 422
+    assert "minimum reward/risk" in response.json()["detail"]
+    assert main.paper_broker.list_orders() == []

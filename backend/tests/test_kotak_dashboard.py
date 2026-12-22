@@ -247,3 +247,31 @@ def test_paper_portfolio_endpoint_is_read_only_and_excludes_pending_orders():
     assert data["total_pnl"] == 0
     assert data["live_execution_enabled"] is False
     assert "confirmed simulated fills only" in data["message"]
+
+
+
+def test_failed_feed_start_cleanup_stops_worker_feed_and_scanner(monkeypatch):
+    import asyncio
+
+    calls = []
+
+    class FakeWorker:
+        async def stop(self):
+            calls.append("worker")
+
+    class FakeFeed:
+        async def stop(self):
+            calls.append("feed")
+
+    class FakeScanner:
+        def stop(self):
+            calls.append("scanner")
+
+    monkeypatch.setattr(main, "quality_refresh_worker", FakeWorker())
+    monkeypatch.setattr(main, "kotak_sfeed", FakeFeed())
+    monkeypatch.setattr(main, "continuous_scanner", FakeScanner())
+
+    asyncio.run(main._cleanup_failed_kotak_feed_start())
+
+    assert calls == ["worker", "feed", "scanner"]
+    assert main.continuous_scanner is None

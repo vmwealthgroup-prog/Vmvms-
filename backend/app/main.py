@@ -1106,6 +1106,25 @@ def fetch_nse_actual_turnover(payload: NSETurnoverInput, request: Request):
             downloader.close()
 
 
+async def _cleanup_failed_kotak_feed_start() -> None:
+    """Best-effort rollback when feed or quality-worker startup fails."""
+    global continuous_scanner
+    if quality_refresh_worker is not None:
+        try:
+            await quality_refresh_worker.stop()
+        except Exception:
+            pass
+    try:
+        await kotak_sfeed.stop()
+    except Exception:
+        pass
+    if continuous_scanner is not None:
+        try:
+            continuous_scanner.stop()
+        finally:
+            continuous_scanner = None
+
+
 @app.post("/api/kotak/feed/start")
 async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
     require_local_request(request)
@@ -1146,9 +1165,7 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
                     turnover_to_date=date.today(),
                 )
         except Exception:
-            if continuous_scanner is not None:
-                continuous_scanner.stop()
-                continuous_scanner = None
+            await _cleanup_failed_kotak_feed_start()
             raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
