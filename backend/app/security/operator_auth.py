@@ -10,7 +10,7 @@ def hash_operator_password(password: str, *, salt: bytes | None = None) -> str:
         raise ValueError("Operator password must contain at least 12 characters")
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
-    return f"scrypt\${salt.hex()}\${digest.hex()}"
+    return "scrypt$" + salt.hex() + "$" + digest.hex()
 
 def _enc(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
