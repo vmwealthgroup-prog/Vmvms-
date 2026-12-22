@@ -1,9 +1,9 @@
 from fastapi.testclient import TestClient
 
-from backend.app.main import app
+from backend.app.main import app, paper_broker
 
 
-def test_paper_order_creation_stays_blocked_until_approval_pipeline_is_released():
+def test_paper_order_creation_stays_blocked_without_operator_session():
     client = TestClient(app)
 
     response = client.post("/api/paper/orders", json={
@@ -13,16 +13,16 @@ def test_paper_order_creation_stays_blocked_until_approval_pipeline_is_released(
         "limit_price": 100.0,
     })
 
-    assert response.status_code == 403
-    assert "risk-gated paper pipeline" in response.json()["detail"]
+    assert response.status_code == 503
+    assert paper_broker.entries_paused is True
     assert client.get("/api/paper/orders").json() == []
 
 
-def test_paper_resume_stays_blocked_without_authenticated_human_approval():
+def test_paper_resume_stays_blocked_without_operator_session():
     response = TestClient(app).post("/api/paper/resume")
 
-    assert response.status_code == 409
-    assert "authenticated human approval" in response.json()["detail"]
+    assert response.status_code == 503
+    assert paper_broker.entries_paused is True
 
 
 def test_signal_api_explicitly_reports_no_orders_and_live_execution_disabled():
@@ -30,7 +30,6 @@ def test_signal_api_explicitly_reports_no_orders_and_live_execution_disabled():
 
     assert data["orders_placed"] == 0
     assert data["live_execution_enabled"] is False
-
 
 
 def test_strategy_config_api_reports_automatic_execution_unavailable():
@@ -64,6 +63,7 @@ def test_strategy_config_api_rejects_auto_execution_until_release():
         "auto_trade_enabled": True,
     })
 
-    assert response.status_code == 422
+    assert response.status_code == 503
+    assert paper_broker.entries_paused is True
     assert client.get("/api/status").json()["live_trading_enabled"] is False
     assert client.get("/api/status").json()["live_order_adapter_enabled"] is False
