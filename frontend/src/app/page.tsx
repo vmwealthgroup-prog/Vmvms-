@@ -191,8 +191,9 @@ export default function DashboardPage() {
     let active = true;
     api<{ config?: Record<string, unknown> | null; auto_trade_available?: boolean }>("/api/strategy/config")
       .then(result => {
-        if (!active || !result.config) return;
+        if (!active) return;
         setAutoTradeAvailable(result.auto_trade_available === true);
+        if (!result.config) return;
         const config = result.config;
         if (typeof config.instrument_type === "string") setInstrumentType(config.instrument_type as typeof instrumentType);
         if (typeof config.instrument_key === "string") setSelectedKeys([config.instrument_key]);
