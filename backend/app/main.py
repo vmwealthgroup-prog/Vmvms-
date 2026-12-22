@@ -9,6 +9,8 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, model_validator
 
 from backend.app.config import get_settings
+from backend.app.security.operator_auth import OperatorAuthenticator
+from backend.app.security.operator_auth_api import router as operator_auth_router
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
 from backend.app.execution.paper_portfolio import PaperPortfolio
@@ -36,6 +38,19 @@ from backend.app.strategy.signal_engine import evaluate_momentum_pullback, Signa
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
+app.include_router(operator_auth_router)
+if settings.operator_password_hash and settings.operator_session_secret:
+    try:
+        app.state.operator_authenticator = OperatorAuthenticator(
+            password_hash=settings.operator_password_hash,
+            session_secret=settings.operator_session_secret,
+            session_ttl_seconds=settings.operator_session_ttl_seconds,
+        )
+    except ValueError:
+        # Invalid auth configuration stays locked; never fall back to unauthenticated access.
+        app.state.operator_authenticator = None
+else:
+    app.state.operator_authenticator = None
 paper_order_store = SQLitePaperOrderStore(settings.paper_database_path)
 paper_intent_store = SQLiteOrderIntentStore(settings.paper_database_path)
 paper_broker = PaperBroker(
