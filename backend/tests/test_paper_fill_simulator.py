@@ -10,6 +10,7 @@ from backend.app.execution.paper_fill_simulator import PaperNextCandleFillSimula
 from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.paper_signal_execution import PaperSignalExecutionService
 from backend.app.execution.protective_exits import PaperProtectiveExitManager
+from backend.app.execution.risk_ledger import SQLitePaperRiskLedger
 from backend.app.execution.protocol import OrderSide
 from backend.app.market_data.models import Candle
 from backend.app.strategy.risk import RiskConfig, RiskContext
@@ -22,8 +23,10 @@ def make_execution(database):
     portfolio = PaperPortfolio(broker=broker, journal=orders)
     protection = PaperProtectiveExitManager(portfolio)
     plans = SQLitePaperEntryPlanStore(database)
+    risk_ledger = SQLitePaperRiskLedger(database)
     return PaperSignalExecutionService(
-        portfolio=portfolio, protective_exits=protection, plans=plans
+        portfolio=portfolio, protective_exits=protection, plans=plans,
+        risk_ledger=risk_ledger,
     )
 
 
