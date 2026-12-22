@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     operator_password_hash: str = ""
     operator_session_secret: str = ""
     operator_session_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+    operator_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     @model_validator(mode="after")
     def enforce_paper_only(self):

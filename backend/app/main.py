@@ -4,13 +4,15 @@ from typing import Literal
 import ipaddress
 import logging
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, model_validator
 
 from backend.app.config import get_settings
 from backend.app.security.operator_auth import OperatorAuthenticator
 from backend.app.security.operator_auth_api import router as operator_auth_router
+from backend.app.security.operator_auth_dependency import require_operator_session
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
 from backend.app.execution.paper_portfolio import PaperPortfolio
@@ -38,6 +40,19 @@ from backend.app.strategy.signal_engine import evaluate_momentum_pullback, Signa
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
+operator_allowed_origins = {
+    origin.strip().rstrip("/")
+    for origin in settings.operator_allowed_origins.split(",")
+    if origin.strip()
+}
+app.state.operator_allowed_origins = operator_allowed_origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(operator_allowed_origins),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
+)
 app.include_router(operator_auth_router)
 if settings.operator_password_hash and settings.operator_session_secret:
     try:
@@ -1454,7 +1469,7 @@ def get_strategy_config(request: Request):
 
 
 @app.put("/api/strategy/config")
-def save_strategy_config(payload: StrategyConfigInput, request: Request):
+def save_strategy_config(payload: StrategyConfigInput, request: Request, _: None = Depends(require_operator_session)):
     require_local_request(request)
     try:
         saved = strategy_config_store.save(payload.model_dump())
@@ -1471,19 +1486,19 @@ def save_strategy_config(payload: StrategyConfigInput, request: Request):
 
 
 @app.post("/api/paper/pause")
-def pause_paper_entries():
+def pause_paper_entries(_: None = Depends(require_operator_session)):
     paper_broker.pause_entries()
     return {"paused": True}
 
 
 @app.post("/api/paper/resume")
-def resume_paper_entries():
+def resume_paper_entries(_: None = Depends(require_operator_session)):
     raise HTTPException(status_code=409,
         detail="Resume is disabled until authenticated human approval is implemented.")
 
 
 @app.post("/api/paper/orders")
-def create_paper_order():
+def create_paper_order(_: None = Depends(require_operator_session)):
     raise HTTPException(status_code=403,
         detail="Direct order creation is disabled. Orders must pass the risk-gated paper pipeline.")
 
