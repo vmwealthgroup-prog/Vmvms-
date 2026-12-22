@@ -2,7 +2,9 @@
 
 ## 1. Component topology
 
-Market data adapters -> validation/normalisation -> instrument master -> candle builder -> indicators -> cash/options scanners -> strategy state machine -> risk engine -> paper order manager -> paper portfolio -> dashboard/journal.
+Kotak market data -> validation/normalisation -> instrument master -> candle builder -> indicators -> cash/options scanners -> strategy state machine -> shared risk engine -> execution interface -> selected adapter -> portfolio/journal/dashboard.
+
+Paper execution is active for development. The Kotak live execution adapter boundary is present but hard-locked; it cannot submit orders in this release.
 
 Historical data store -> backtest runner -> metrics/walk-forward reports -> versioned strategy configuration.
 
@@ -16,45 +18,23 @@ Historical data store -> backtest runner -> metrics/walk-forward reports -> vers
 - Frontend: Next.js, TypeScript and Tailwind.
 - Charts: Recharts.
 - Tests: Pytest.
-- Provider integrations: isolated adapter interfaces; no provider is assumed until credentials, terms, endpoints and data entitlements are verified.
+- Provider integrations: isolated adapter interfaces; credentials, terms, endpoints and data entitlements must be verified.
 
-## 3. Suggested source layout
+## 3. Execution adapter boundary
 
-```text
-backend/app/
-  api/
-  config.py
-  market_data/
-    adapters/
-    candles.py
-    validation.py
-    instruments.py
-  indicators/
-  scanner/
-  strategy/
-  risk/
-  execution/
-    paper_broker.py
-    fill_simulator.py
-    portfolio.py
-  backtest/
-  database/
-  services/
-backend/tests/
-frontend/
-docs/
-research/
-.env.example
-README.md
-```
+Strategy and risk services must depend on the shared `ExecutionAdapter` protocol, not on a broker SDK or a concrete broker implementation.
+
+- `PaperBroker`: in-memory paper adapter; no broker order network capability.
+- `KotakLiveBroker`: fail-closed scaffold only. It has no SDK order-placement calls, cannot resume entries, and rejects every submit attempt.
+- The selected adapter must enforce its own safety checks. UI state and environment flags are not security boundaries.
+- Paper remains the only available execution mode. The live adapter is not production-ready and cannot be activated by changing a flag.
+
+A future live implementation requires a separate reviewed change covering broker API contracts, account/order reconciliation, idempotency, partial fills, rejects, timeouts, reconnect behavior, audit records, kill-switch semantics, and explicit user approval. No live order endpoint is exposed in this release.
 
 ## 4. Service contracts
 
-### Market data
-Provide typed, timestamped quotes and candles. Validate symbol, exchange, timezone, session, monotonic timestamps, duplicates, missing intervals, OHLC consistency and quote age. Expose source health and data gaps.
-
-### Instrument master
-Provide versioned instrument snapshots. Resolve cash symbols and option contracts by underlying, expiry, strike and option type. Never hardcode lot size or expiry. Reject stale or ambiguous mappings.
+### Market data and instruments
+Provide typed, timestamped quotes and candles. Validate symbol, exchange, timezone, session, monotonic timestamps, duplicates, missing intervals, OHLC consistency and quote age. Resolve cash symbols and option contracts by underlying, expiry, strike and option type. Never hardcode lot size or expiry. Reject stale or ambiguous mappings.
 
 ### Indicators and scanner
 Consume completed validated candles. Return indicator snapshots and candidate records with explicit filter results. Avoid shared mutable indicator state across symbols.
@@ -63,10 +43,13 @@ Consume completed validated candles. Return indicator snapshots and candidate re
 Consume candidate/indicator snapshots and produce deterministic signal-state transitions. Strategy does not place orders and cannot bypass risk.
 
 ### Risk engine
-Pure decision service that returns APPROVE or REJECT with reason codes and calculated quantity. It is called immediately before every paper order and on relevant position changes.
+Pure decision service that returns APPROVE or REJECT with reason codes and calculated quantity. It must be called immediately before every order submission and on relevant position changes.
 
-### Paper execution
-Only execution implementation in VM-VMS 1.0. Support pending, partially filled, filled, cancelled, rejected and expired orders; conservative price simulation; fees; slippage; tick rounding; and gap-through-stop handling.
+### Execution
+Use the common adapter interface. Paper orders must pass the risk-gated pipeline; direct manual order creation remains disabled. The Kotak live scaffold rejects submissions unconditionally.
+
+### Positions and portfolio
+Create or change a position only from a confirmed execution fill; pending orders and signals are not positions. The in-memory `PositionBook` is keyed by execution mode and symbol, applies weighted-average cost, realizes PnL on closes and reversals, deduplicates fill IDs, and marks unrealized PnL from explicit prices. `PaperPortfolio` composes the paper broker and position book so each explicit simulated fill is applied immediately. Paper orders do not fill automatically; a caller must provide an explicit simulated fill price and quantity. Snapshots report realized and unrealized PnL only; they do not represent cash, margin, buying power, fees, taxes or funding. `SQLiteFillJournal` optionally persists immutable confirmed fills with unique fill IDs and deterministic replay. `SQLitePaperOrderStore` additionally persists paper order state and atomically records each simulated fill with its updated order state. `PaperPortfolio` can rebuild both pending/partially filled paper orders and positions after restart, then continue a restored partial order. This is local paper-trading recovery, not broker reconciliation: it does not reconcile with Kotak, and cash, margin, fees, taxes and buying power are not persisted. A future production persistence layer must reconcile fills, open orders, broker positions and cash independently before live execution can be considered.
 
 ### Backtester
 Replay historical events in timestamp order. Use the same strategy and risk logic as paper mode where practical. Prevent look-ahead, survivorship and contract-selection leakage.
@@ -79,8 +62,7 @@ Minimum entities:
 - scanner_candidates
 - strategy_instances and strategy_signals
 - risk_decisions and risk_events
-- paper_orders and paper_fills
-- paper_positions
+- orders, fills and positions with explicit execution mode
 - trade_journal
 - backtest_runs and backtest_metrics
 - application_audit_events
@@ -100,25 +82,20 @@ Persist timestamps in UTC and display in Asia/Kolkata. Preserve exchange timesta
 - GET /api/paper/portfolio
 - POST /api/paper/pause
 - POST /api/paper/resume
-- POST /api/paper/close-position (paper only)
 - GET /api/risk
 - GET /api/journal
 - POST /api/backtests
 - GET /api/backtests/{run_id}
 
-All mutation endpoints require validation, audit logging and idempotency where appropriate. No live-order endpoint is defined.
+All mutation endpoints require validation, audit logging and idempotency where appropriate. No live-order endpoint is exposed.
 
-## 7. Paper-only security boundary
+## 7. Safety defaults
 
-- Register only a paper execution adapter.
-- Do not implement a live broker order adapter or live order endpoint.
-- Live execution flags default false and are validated at startup.
-- If configuration requests live mode, fail startup or force a safe error; never silently fall back to a live path.
-- No broker trading credentials are required.
-- Frontend controls are not security boundaries.
-- Paper order service must reject any execution mode other than PAPER.
-- Kill switch blocks new entries and follows an explicit policy for simulated open positions.
-- Log every rejected live-mode or unsupported execution request.
-- Tests must assert no live network/order client can be constructed.
+- `PAPER` is the only supported execution mode in this release.
+- Live execution flags default false and startup validation rejects attempts to enable them.
+- The Kotak live adapter is deliberately non-functional for order placement.
+- The global kill switch blocks new paper entries by default.
+- Broker market-data connectivity does not imply permission or capability to place live orders.
+- Tests assert that live submission and resume attempts fail closed.
 
-Suggested environment defaults are in .env.example. These values are safety defaults, not a promise that all market-data integrations are configured.
+Suggested environment defaults are in `.env.example`. These values are safety defaults, not a promise that all market-data integrations are configured.
