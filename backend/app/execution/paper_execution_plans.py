@@ -180,16 +180,21 @@ class SQLitePaperEntryPlanStore:
             if row is None:
                 raise ValueError("Unknown paper signal plan")
             plan = self._from_row(row)
-            if plan.order_id not in (None, order_id):
+            if plan.order_id == order_id:
+                return plan
+            if plan.order_id is not None:
                 raise ValueError("Paper plan is already linked to a different order")
-            if plan.state in {PaperPlanState.COMPLETED}:
-                raise ValueError("Completed paper plan cannot accept an order")
+            if plan.state is not PaperPlanState.RESERVED:
+                raise ValueError("Only a reserved paper plan can be linked to an order")
             connection.execute(
                 """
                 UPDATE paper_entry_plans SET order_id = ?, state = ?
-                WHERE signal_id = ?
+                WHERE signal_id = ? AND order_id IS NULL AND state = ?
                 """,
-                (order_id, PaperPlanState.SUBMITTED.value, signal_id),
+                (
+                    order_id, PaperPlanState.SUBMITTED.value,
+                    signal_id, PaperPlanState.RESERVED.value,
+                ),
             )
         return self.get(signal_id)  # type: ignore[return-value]
 
