@@ -121,6 +121,8 @@ export default function DashboardPage() {
   const [dailyLossLimit, setDailyLossLimit] = useState("1000");
   const [maxOpenPositions, setMaxOpenPositions] = useState("2");
   const [strategySaved, setStrategySaved] = useState(false);
+  const [autoTradeEnabled, setAutoTradeEnabled] = useState(false);
+  const [autoTradeAvailable, setAutoTradeAvailable] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -187,9 +189,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let active = true;
-    api<{ config?: Record<string, unknown> | null }>("/api/strategy/config")
+    api<{ config?: Record<string, unknown> | null; auto_trade_available?: boolean }>("/api/strategy/config")
       .then(result => {
         if (!active || !result.config) return;
+        setAutoTradeAvailable(result.auto_trade_available === true);
         const config = result.config;
         if (typeof config.instrument_type === "string") setInstrumentType(config.instrument_type as typeof instrumentType);
         if (typeof config.instrument_key === "string") setSelectedKeys([config.instrument_key]);
@@ -202,7 +205,8 @@ export default function DashboardPage() {
         if (typeof config.trading_end === "string") setEndTime(config.trading_end);
         if (typeof config.max_daily_loss_rupees === "number") setDailyLossLimit(String(config.max_daily_loss_rupees));
         if (typeof config.max_open_positions === "number") setMaxOpenPositions(String(config.max_open_positions));
-        if (config.execution_destination === "PAPER" || config.execution_destination === "BROKER") setExecutionMode(config.execution_destination);
+        setAutoTradeEnabled(config.auto_trade_enabled === true);
+        setExecutionMode("PAPER");
         setStrategySaved(true);
       })
       .catch(() => undefined);
@@ -250,12 +254,12 @@ export default function DashboardPage() {
         trading_end: endTime,
         max_daily_loss_rupees: dailyLoss,
         max_open_positions: positions,
-        execution_destination: executionMode,
-        auto_trade_enabled: false,
+        execution_destination: "PAPER",
+        auto_trade_enabled: autoTradeAvailable && autoTradeEnabled,
       }),
     });
     setStrategySaved(true);
-    notify("success", "Strategy settings saved locally. Auto Trade is still disabled pending scanner release.");
+    notify("success", autoTradeAvailable && autoTradeEnabled ? "Paper automatic execution preference saved." : "Strategy settings saved. Automatic execution remains OFF until the paper execution pipeline is released.");
   });
 
   const searchInstruments = () => run("search", async () => {
@@ -451,22 +455,28 @@ export default function DashboardPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#203632] bg-[#081310] p-3">
             <label className="flex items-center gap-2 text-[10px] text-slate-300"><input type="checkbox" checked={trailingStop} onChange={e => setTrailingStop(e.target.checked)} className="accent-orange-500"/> Enable ATR-based trailing stop</label>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] text-slate-500">Execution destination</span>
-              <button type="button" onClick={() => setExecutionMode("PAPER")} className={`rounded-lg border px-3 py-2 text-[10px] ${executionMode === "PAPER" ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-[#29413e] text-slate-400"}`}>Paper Auto Trade</button>
-              <button type="button" onClick={() => setExecutionMode("BROKER")} className={`rounded-lg border px-3 py-2 text-[10px] ${executionMode === "BROKER" ? "border-orange-500/40 bg-orange-500/10 text-orange-200" : "border-[#29413e] text-slate-400"}`}>Broker Auto Trade</button>
+            <span className="text-[9px] text-slate-500">Execution mode: PAPER ONLY</span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/20 bg-rose-500/5 p-3">
+              <div><div className="text-[11px] font-semibold text-slate-100">Live Trading</div><div className="mt-1 text-[9px] text-rose-300">Locked OFF · broker adapter disabled</div></div>
+              <button type="button" role="switch" aria-checked={false} aria-label="Live Trading" disabled title="Live trading is hard-locked by the backend" className="relative h-6 w-11 shrink-0 cursor-not-allowed rounded-full bg-slate-700 opacity-70"><span className="absolute left-1 top-1 h-4 w-4 rounded-full bg-white shadow"/></button>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#29413e] bg-[#081310] p-3">
+              <div><div className="text-[11px] font-semibold text-slate-100">Automatic Order Execution</div><div className="mt-1 text-[9px] text-slate-400">{autoTradeAvailable ? "Paper execution only" : "OFF · awaiting paper pipeline release"}</div></div>
+              <button type="button" role="switch" aria-checked={autoTradeEnabled} aria-label="Automatic Order Execution" disabled={!autoTradeAvailable || Boolean(busy)} onClick={() => setAutoTradeEnabled(value => !value)} title={autoTradeAvailable ? "Toggle paper automatic execution" : "Unavailable until paper execution pipeline is released"} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${autoTradeEnabled && autoTradeAvailable ? "bg-emerald-500" : "bg-slate-700"}`}><span className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow transition-transform ${autoTradeEnabled && autoTradeAvailable ? "translate-x-5" : "translate-x-1"}`}/></button>
             </div>
           </div>
 
           <div className="flex flex-col gap-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2 text-[10px] leading-5 text-amber-100"><ShieldCheck size={14} className="mt-0.5 shrink-0"/>{executionMode === "BROKER" ? "Broker Auto Trade is selected, but live order placement is hard-locked. The current Kotak connector is read-only." : "Paper Auto Trade is selected. The configuration can be reviewed, but the continuous scanner is not connected yet."}</div>
+            <div className="flex items-start gap-2 text-[10px] leading-5 text-amber-100"><ShieldCheck size={14} className="mt-0.5 shrink-0"/>Live trading cannot be enabled. Automatic execution can only be enabled for paper mode after the backend confirms the scanner, quality gates and risk-protected paper pipeline are released.</div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[9px] text-slate-500">{strategySaved ? "Saved configuration available" : "Not saved yet"}</span>
               <button type="button" onClick={saveStrategyConfig} disabled={Boolean(busy) || !selectedKeys.length} className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-[10px] font-semibold text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50">{busy === "strategy-save" ? "Saving…" : "Save Strategy Settings"}</button>
-              <button type="button" disabled className="shrink-0 rounded-lg bg-slate-700 px-4 py-2.5 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed">{executionMode === "BROKER" ? "Broker activation locked" : "Enable Auto Trade — awaiting scanner"}</button>
             </div>
           </div>
-          <p className="text-[9px] leading-4 text-slate-600">Strategy settings are saved in the local SQLite database and restored when the dashboard reloads. Auto Trade remains disabled until continuous scanning, market-quality gates and risk-gated paper orchestration are connected and tested. Broker order placement remains hard-locked.</p>
+          <p className="text-[9px] leading-4 text-slate-600">Strategy settings are saved in the local SQLite database and restored when the dashboard reloads. Live order placement remains hard-locked. Automatic order execution stays OFF until the paper execution pipeline is fully released and validated.</p>
         </div>
       </Section>
 
