@@ -6,9 +6,9 @@ order, fill, intent, and protection storage.
 """
 from __future__ import annotations
 
-from hashlib import sha256
+from dataclasses import replace\nfrom hashlib import sha256
 
-from backend.app.execution.intent_store import IntentState
+from backend.app.execution.intent_store import IntentState\nfrom backend.app.execution.models import OrderStatus
 from backend.app.execution.paper_execution_plans import (
     PaperEntryPlan, PaperPlanState, SQLitePaperEntryPlanStore,
 )
@@ -75,17 +75,47 @@ class PaperSignalExecutionService:
         if self.portfolio.broker.entries_paused:
             raise ValueError("Paper entries are paused by the kill switch")
         direction = TradeDirection.LONG if side is OrderSide.BUY else TradeDirection.SHORT
+        key = self._idempotency_key(signal_id)
+        existing = self.plans.get(signal_id)
+        if existing is not None:
+            plan, _created = self.plans.reserve(
+                signal_id=signal_id, idempotency_key=key, symbol=symbol,
+                side=side, quantity=quantity, entry_reference=entry_reference,
+                stop_price=stop_price, target_price=target_price,
+            )
+            if plan.state is PaperPlanState.COMPLETED:
+                raise ValueError("This signal has already completed")
+            if plan.order_id is not None:
+                order = self.portfolio.broker.submit_idempotent(
+                    key, plan.symbol, side, quantity, limit_price=entry_reference,
+                )
+                return self.plans.attach_order(signal_id, order.order_id), order
+
+        active_orders = [
+            order for order in self.portfolio.list_orders()
+            if order.status in {
+                OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED,
+                OrderStatus.CANCEL_PENDING,
+            }
+        ]
+        effective_context = replace(
+            risk_context,
+            open_positions=risk_context.open_positions + len(active_orders),
+            already_holding_symbol=(
+                risk_context.already_holding_symbol
+                or any(order.symbol == symbol.strip().upper() for order in active_orders)
+            ),
+        )
         decision = assess_trade(
             symbol=symbol, direction=direction, entry_price=entry_reference,
             stop_price=stop_price, target_price=target_price,
-            context=risk_context, config=risk_config,
+            context=effective_context, config=risk_config,
         )
         if not decision.approved:
             raise ValueError(decision.reason)
         if quantity > decision.quantity:
             raise ValueError("Requested quantity exceeds the current risk-approved quantity")
 
-        key = self._idempotency_key(signal_id)
         plan, _created = self.plans.reserve(
             signal_id=signal_id, idempotency_key=key, symbol=symbol,
             side=side, quantity=quantity, entry_reference=entry_reference,
