@@ -1,0 +1,63 @@
+from unittest.mock import Mock
+
+import pytest
+
+from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.intent_store import SQLiteOrderIntentStore
+from backend.app.execution.journal import SQLitePaperOrderStore
+from backend.app.execution.paper_execution_composition import (
+    build_paper_execution_components,
+)
+from backend.app.strategy.risk import RiskConfig
+
+
+def make_broker(database):
+    return PaperBroker(
+        "PAPER",
+        order_store=SQLitePaperOrderStore(database),
+        intent_store=SQLiteOrderIntentStore(database),
+    )
+
+
+def test_composition_uses_one_database_and_keeps_all_order_sources_off(tmp_path):
+    database = str(tmp_path / "paper.sqlite3")
+    broker = make_broker(database)
+    broker.pause_entries()
+
+    components = build_paper_execution_components(
+        broker=broker,
+        database_path=database,
+        start_of_day_equity=100000,
+        risk_config=RiskConfig(),
+    )
+
+    assert components.portfolio.broker is broker
+    assert components.service.portfolio is components.portfolio
+    assert components.service.risk_ledger is components.risk_ledger
+    assert components.gateway.live_execution_available is False
+    with pytest.raises(RuntimeError, match="Manual paper order entry is disabled"):
+        components.gateway.execute(Mock())
+    assert broker.entries_paused is True
+
+
+@pytest.mark.parametrize("equity", [0, -1, float("nan"), True, None])
+def test_invalid_trusted_equity_fails_composition_closed(tmp_path, equity):
+    database = str(tmp_path / "paper.sqlite3")
+    with pytest.raises(ValueError):
+        build_paper_execution_components(
+            broker=make_broker(database),
+            database_path=database,
+            start_of_day_equity=equity,
+            risk_config=RiskConfig(),
+        )
+
+
+def test_mismatched_database_path_fails_closed(tmp_path):
+    database = str(tmp_path / "paper.sqlite3")
+    with pytest.raises(ValueError, match="configured paper database"):
+        build_paper_execution_components(
+            broker=make_broker(database),
+            database_path=str(tmp_path / "other.sqlite3"),
+            start_of_day_equity=100000,
+            risk_config=RiskConfig(),
+        )
