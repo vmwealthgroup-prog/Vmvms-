@@ -42,7 +42,8 @@ def _same_origin(request: Request) -> None:
     if host_name not in {"localhost", "127.0.0.1", "::1", "testserver"}:
         raise HTTPException(status_code=403, detail="Request host is not allowed.")
     expected = f"{request.url.scheme}://{host}"
-    if not origin or origin.rstrip("/") != expected.rstrip("/"):
+    allowed = getattr(request.app.state, "operator_allowed_origins", set())
+    if not origin or (origin.rstrip("/") != expected.rstrip("/") and origin.rstrip("/") not in allowed):
         raise HTTPException(status_code=403, detail="Request origin is not allowed.")
 
 
