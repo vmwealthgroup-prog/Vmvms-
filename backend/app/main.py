@@ -1130,7 +1130,7 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
                 )
                 candidate_scanner.start_signal_only()
                 continuous_scanner = candidate_scanner
-                scanner_start_note = "Signal-only scanner started; quality refresh remains manual."
+                scanner_start_note = "Signal-only scanner started; automatic full-universe quality refresh is starting."
             except (TypeError, ValueError):
                 continuous_scanner = None
                 scanner_start_note = "Feed started; save valid paper risk settings to initialize the signal-only scanner."
