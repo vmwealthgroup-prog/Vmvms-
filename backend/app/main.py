@@ -305,17 +305,21 @@ def scanner_readiness(request: Request):
     rows = []
     cash_by_key = {candidate.key: candidate for candidate in kotak_catalog.fno_cash_instruments()}
     for item in kotak_catalog.fno_stock_universe():
-        if not item.cash_instrument_key:
+        # fno_stock_universe intentionally returns plain dictionaries so API
+        # consumers cannot depend on an internal catalogue dataclass.
+        underlying_symbol = str(item.get("symbol") or "").strip().upper()
+        cash_instrument_key = item.get("cash_instrument_key")
+        if not cash_instrument_key:
             rows.append({
-                "symbol": item.symbol, "ready": False,
+                "symbol": underlying_symbol, "ready": False,
                 "status": "UNMAPPED_CASH_INSTRUMENT",
                 "reason": "No uniquely mapped active NSE cash instrument",
             })
             continue
-        cash_item = cash_by_key.get(item.cash_instrument_key)
+        cash_item = cash_by_key.get(cash_instrument_key)
         if cash_item is None:
             rows.append({
-                "symbol": item.symbol, "ready": False,
+                "symbol": underlying_symbol, "ready": False,
                 "status": "CASH_INSTRUMENT_UNAVAILABLE",
                 "reason": "Mapped NSE cash instrument is unavailable in the current catalogue",
             })
