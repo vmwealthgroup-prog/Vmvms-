@@ -34,12 +34,11 @@ def test_startup_without_trusted_equity_keeps_gateway_unavailable(monkeypatch, t
     assert broker.entries_paused is True
 
 
-@pytest.mark.asyncio
-async def test_startup_composes_services_but_keeps_all_order_entry_locked(monkeypatch, tmp_path):
+def test_startup_composes_services_but_keeps_all_order_entry_locked(monkeypatch, tmp_path):
     broker = install_isolated_paper_broker(monkeypatch, tmp_path / "paper.sqlite3")
     monkeypatch.setattr(main.settings, "paper_start_of_day_equity_rupees", 100000)
 
-    await main.initialize_paper_execution_components()
+    asyncio.run(main.initialize_paper_execution_components())
 
     components = main.app.state.paper_execution_components
     assert components is not None
@@ -51,8 +50,7 @@ async def test_startup_composes_services_but_keeps_all_order_entry_locked(monkey
     assert broker.entries_paused is True
 
 
-@pytest.mark.asyncio
-async def test_startup_composition_failure_fails_closed(monkeypatch, tmp_path):
+def test_startup_composition_failure_fails_closed(monkeypatch, tmp_path):
     broker = install_isolated_paper_broker(monkeypatch, tmp_path / "paper.sqlite3")
     monkeypatch.setattr(main.settings, "paper_start_of_day_equity_rupees", 100000)
 
@@ -60,7 +58,7 @@ async def test_startup_composition_failure_fails_closed(monkeypatch, tmp_path):
         raise RuntimeError("simulated recovery failure")
 
     monkeypatch.setattr(main, "build_paper_execution_components", fail_composition)
-    await main.initialize_paper_execution_components()
+    asyncio.run(main.initialize_paper_execution_components())
 
     assert main.app.state.paper_execution_components is None
     assert main.app.state.paper_execution_gateway is None
