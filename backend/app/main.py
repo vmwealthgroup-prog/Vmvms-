@@ -4,13 +4,14 @@ from typing import Literal
 import ipaddress
 import logging
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, model_validator
 
 from backend.app.config import get_settings
 from backend.app.security.operator_auth import OperatorAuthenticator
 from backend.app.security.operator_auth_api import router as operator_auth_router
+from backend.app.security.operator_auth_dependency import require_operator_session
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
 from backend.app.execution.paper_portfolio import PaperPortfolio
@@ -1454,7 +1455,7 @@ def get_strategy_config(request: Request):
 
 
 @app.put("/api/strategy/config")
-def save_strategy_config(payload: StrategyConfigInput, request: Request):
+def save_strategy_config(payload: StrategyConfigInput, request: Request, _: None = Depends(require_operator_session)):
     require_local_request(request)
     try:
         saved = strategy_config_store.save(payload.model_dump())
@@ -1471,19 +1472,19 @@ def save_strategy_config(payload: StrategyConfigInput, request: Request):
 
 
 @app.post("/api/paper/pause")
-def pause_paper_entries():
+def pause_paper_entries(_: None = Depends(require_operator_session)):
     paper_broker.pause_entries()
     return {"paused": True}
 
 
 @app.post("/api/paper/resume")
-def resume_paper_entries():
+def resume_paper_entries(_: None = Depends(require_operator_session)):
     raise HTTPException(status_code=409,
         detail="Resume is disabled until authenticated human approval is implemented.")
 
 
 @app.post("/api/paper/orders")
-def create_paper_order():
+def create_paper_order(_: None = Depends(require_operator_session)):
     raise HTTPException(status_code=403,
         detail="Direct order creation is disabled. Orders must pass the risk-gated paper pipeline.")
 
