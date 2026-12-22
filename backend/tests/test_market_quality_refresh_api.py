@@ -19,7 +19,7 @@ def test_quality_refresh_requires_connected_kotak_session(monkeypatch):
     assert "Connect Kotak Neo" in response.json()["detail"]
 
 
-def test_quality_refresh_rejects_turnover_ranges_over_180_days(monkeypatch):
+def test_quality_refresh_rejects_turnover_ranges_over_31_calendar_days(monkeypatch):
     class Connected:
         connected = True
         client = object()
@@ -28,10 +28,10 @@ def test_quality_refresh_rejects_turnover_ranges_over_180_days(monkeypatch):
     response = TestClient(app).post("/api/market-data/quality/refresh", json={
         "key": "NSE:RELIANCE",
         "turnover_from_date": "2026-01-01",
-        "turnover_to_date": "2026-07-01",
+        "turnover_to_date": "2026-02-02",
     })
     assert response.status_code == 422
-    assert "180 days" in response.json()["detail"]
+    assert "31 calendar days" in response.json()["detail"]
 
 
 def test_quality_refresh_is_local_only(monkeypatch):

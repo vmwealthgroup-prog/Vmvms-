@@ -61,7 +61,7 @@ scanner_candle_store = CandleHistoryStore()
 continuous_scanner: ContinuousPaperScanner | None = None
 scanner_start_note = "Scanner is stopped; start the complete F&O live feed to initialize it."
 kotak_catalog = KotakInstrumentCatalog()
-nse_turnover_cache = NSETurnoverCache(max_entries=256, ttl_seconds=21600)
+nse_turnover_cache = NSETurnoverCache(max_entries=512, ttl_seconds=21600)
 market_quality_store = MarketQualityStore(max_age_seconds=30)
 strategy_config_store = StrategyConfigStore(settings.paper_database_path)
 
@@ -775,8 +775,8 @@ def refresh_market_quality(payload: MarketQualityRefreshInput, request: Request)
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing market quality.")
     if payload.turnover_to_date < payload.turnover_from_date:
         raise HTTPException(status_code=422, detail="Turnover date range is invalid.")
-    if (payload.turnover_to_date - payload.turnover_from_date).days > 180:
-        raise HTTPException(status_code=422, detail="Turnover baseline range cannot exceed 180 days.")
+    if (payload.turnover_to_date - payload.turnover_from_date).days + 1 > 31:
+        raise HTTPException(status_code=422, detail="Turnover baseline range cannot exceed 31 calendar days.")
     try:
         instruments = kotak_catalog.resolve_keys([payload.key])
         if len(instruments) != 1:
@@ -853,22 +853,68 @@ def refresh_market_quality(payload: MarketQualityRefreshInput, request: Request)
 
 @app.post("/api/market-data/quality/refresh/batch")
 def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, request: Request):
-    """Refresh up to 50 NSE cash instruments sequentially using the single-stock quality gates."""
+    """Refresh up to 50 NSE equities; prime turnover from one full-market NSE archive pass."""
     require_local_request(request)
     if not kotak_sessions.connected or kotak_sessions.client is None:
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing market quality.")
     if payload.turnover_to_date < payload.turnover_from_date:
         raise HTTPException(status_code=422, detail="Turnover date range is invalid.")
-    if (payload.turnover_to_date - payload.turnover_from_date).days > 180:
-        raise HTTPException(status_code=422, detail="Turnover baseline range cannot exceed 180 days.")
+    if (payload.turnover_to_date - payload.turnover_from_date).days + 1 > 31:
+        raise HTTPException(status_code=422, detail="Turnover baseline range cannot exceed 31 calendar days.")
+
+    resolved_by_key = {}
+    for key in payload.keys:
+        try:
+            resolved = kotak_catalog.resolve_keys([key])
+            if len(resolved) == 1 and resolved[0].kind.value == "EQUITY" and resolved[0].exchange == "NSE":
+                resolved_by_key[key] = resolved[0]
+        except (ValueError, LookupError):
+            continue
+
+    missing_turnover = [
+        item for item in resolved_by_key.values()
+        if nse_turnover_cache.get(
+            item.instrument.symbol, "EQ",
+            payload.turnover_from_date, payload.turnover_to_date,
+        ) is None
+    ]
+    turnover_prefetch_error = None
+    if missing_turnover:
+        downloader = None
+        try:
+            # One archive download per date, parsed once for all symbols. Never
+            # fall back to one NSE archive request per stock in this batch.
+            downloader = NSEBhavcopyDownloader()
+            grouped_rows = downloader.fetch_range_universe(
+                payload.turnover_from_date, payload.turnover_to_date, series="EQ",
+            )
+            for item in missing_turnover:
+                symbol = item.instrument.symbol
+                nse_turnover_cache.put(
+                    symbol, "EQ", payload.turnover_from_date, payload.turnover_to_date,
+                    grouped_rows.get(symbol, ()),
+                )
+        except Exception:
+            turnover_prefetch_error = (
+                "Full-market NSE turnover refresh failed; no per-symbol fallback was attempted."
+            )
+        finally:
+            if downloader is not None:
+                downloader.close()
 
     results = []
     for key in payload.keys:
         symbol = key
+        instrument = resolved_by_key.get(key)
+        if instrument is not None:
+            symbol = instrument.instrument.symbol
+        if instrument is not None and turnover_prefetch_error is not None:
+            results.append({
+                "key": key, "symbol": symbol, "status": "not_ready",
+                "http_status": 502, "reason": turnover_prefetch_error,
+            })
+            continue
         try:
-            resolved = kotak_catalog.resolve_keys([key])
-            if len(resolved) == 1:
-                symbol = resolved[0].symbol
             result = refresh_market_quality(
                 MarketQualityRefreshInput(
                     key=key,
@@ -900,6 +946,8 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
     return {
         "requested": len(payload.keys), "ready": ready,
         "not_ready": len(results) - ready, "results": results,
+        "turnover_fetch_mode": "single_full_market_archive_pass" if missing_turnover else "cache",
+        "turnover_prefetch_failed": turnover_prefetch_error is not None,
         "sequential": True, "scanner_connected": False,
         "live_execution_enabled": False,
     }
