@@ -66,3 +66,38 @@ def test_mismatched_database_path_fails_closed(tmp_path):
             start_of_day_equity=100000,
             risk_config=RiskConfig(),
         )
+
+def test_composed_risk_context_uses_broker_pause_as_kill_switch(tmp_path):
+    database = str(tmp_path / "paper.sqlite3")
+    broker = make_broker(database)
+    broker.pause_entries()
+
+    components = build_paper_execution_components(
+        broker=broker,
+        database_path=database,
+        start_of_day_equity=100000,
+        risk_config=RiskConfig(),
+    )
+
+    context = components.risk_context_provider.build(symbol="RELIANCE")
+    assert context.kill_switch_active is True
+
+
+def test_strategy_source_is_also_disabled_by_default(tmp_path):
+    database = str(tmp_path / "paper.sqlite3")
+    broker = make_broker(database)
+    components = build_paper_execution_components(
+        broker=broker,
+        database_path=database,
+        start_of_day_equity=100000,
+        risk_config=RiskConfig(),
+    )
+    command = PaperExecutionCommand(
+        intent_id="strategy-check", symbol="RELIANCE", side=OrderSide.BUY,
+        quantity=1, entry_reference=100, stop_price=95, target_price=110,
+        source=ExecutionSource.STRATEGY,
+    )
+
+    with pytest.raises(RuntimeError, match="Strategy paper order execution is disabled"):
+        components.gateway.execute(command)
+    assert broker.list_orders() == []
