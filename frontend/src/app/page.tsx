@@ -123,6 +123,10 @@ export default function DashboardPage() {
   const [strategySaved, setStrategySaved] = useState(false);
   const [autoTradeEnabled, setAutoTradeEnabled] = useState(false);
   const [autoTradeAvailable, setAutoTradeAvailable] = useState(false);
+  const [manualSide, setManualSide] = useState<"BUY" | "SELL">("BUY");
+  const [manualQuantity, setManualQuantity] = useState("1");
+  const [manualLimitPrice, setManualLimitPrice] = useState("");
+  const [manualReviewOpen, setManualReviewOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -477,6 +481,44 @@ export default function DashboardPage() {
             </div>
           </div>
           <p className="text-[9px] leading-4 text-slate-600">Strategy settings are saved in the local SQLite database and restored when the dashboard reloads. Live order placement remains hard-locked. Automatic order execution stays OFF until the paper execution pipeline is fully released and validated.</p>
+        </div>
+      </Section>
+
+      <Section title="04 · Manual paper order ticket" subtitle="Ticket review only. Submission is deliberately unavailable until the backend execution service and authorization controls are released.">
+        <div className="space-y-3 p-4">
+          <div className="grid gap-3 sm:grid-cols-4">
+            <label className="text-[10px] text-slate-400 sm:col-span-2">Instrument
+              <select value={selectedKeys[0] ?? ""} onChange={e => { setSelectedKeys(e.target.value ? [e.target.value] : []); setManualReviewOpen(false); }} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white">
+                <option value="">Select a loaded instrument</option>
+                {instruments.filter(item => selectedKeys.includes(item.key)).map(item => <option key={item.key} value={item.key}>{item.symbol} · {item.exchange}</option>)}
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">Side
+              <select value={manualSide} onChange={e => { setManualSide(e.target.value as "BUY" | "SELL"); setManualReviewOpen(false); }} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white">
+                <option value="BUY">BUY</option><option value="SELL">SELL</option>
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">Quantity
+              <input type="number" min="1" step="1" value={manualQuantity} onChange={e => { setManualQuantity(e.target.value); setManualReviewOpen(false); }} className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-[10px] text-slate-400">Limit price (₹)
+              <input type="number" min="0.05" step="0.05" value={manualLimitPrice} onChange={e => { setManualLimitPrice(e.target.value); setManualReviewOpen(false); }} placeholder="Enter limit price" className="mt-1.5 w-full rounded-lg border border-[#29413e] bg-[#07110f] px-3 py-2.5 text-[11px] text-white"/>
+            </label>
+            <div className="flex items-end">
+              <button type="button" disabled={!selectedKeys[0] || !Number.isSafeInteger(Number(manualQuantity)) || Number(manualQuantity) < 1 || !Number.isFinite(Number(manualLimitPrice)) || Number(manualLimitPrice) <= 0} onClick={() => setManualReviewOpen(true)} className="w-full rounded-lg border border-[#315047] bg-[#11221e] px-4 py-2.5 text-[10px] font-semibold text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40">Review ticket</button>
+            </div>
+            <div className="flex items-end">
+              <button type="button" disabled title="Manual order API is not enabled by the backend" className="w-full cursor-not-allowed rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-[10px] font-semibold text-slate-500">Submit paper order · locked</button>
+            </div>
+          </div>
+          {manualReviewOpen && <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-100">
+            <div className="font-semibold">Local ticket review — not an order</div>
+            <div className="mt-1 text-slate-300">{instruments.find(item => item.key === selectedKeys[0])?.symbol ?? selectedKeys[0]} · {manualSide} · Qty {manualQuantity} · Limit {money(Number(manualLimitPrice))}</div>
+            <p className="mt-2 text-amber-200">No request has been sent to Kotak or the paper broker. The backend reports manual_order_api_enabled=false, so submission remains locked.</p>
+          </div>}
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-100"><LockKeyhole size={14} className="mt-0.5 shrink-0"/>This ticket does not place an order. The next release must connect it to the shared risk-gated paper execution gateway, add server-side user authentication and durable audit, and only then enable the submit action. Live broker execution stays disabled.</div>
         </div>
       </Section>
 
