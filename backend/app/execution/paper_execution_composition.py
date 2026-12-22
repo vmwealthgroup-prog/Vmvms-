@@ -59,6 +59,8 @@ def build_paper_execution_components(
     if not isinstance(risk_config, RiskConfig):
         raise ValueError("A validated paper risk configuration is required")
 
+    # Startup composition never releases the global entry kill switch.
+    broker.pause_entries()
     portfolio = PaperPortfolio(broker=broker, journal=broker.order_store)
     risk_ledger = SQLitePaperRiskLedger(expected_path, trading_timezone="Asia/Kolkata")
     plans = SQLitePaperEntryPlanStore(expected_path)
