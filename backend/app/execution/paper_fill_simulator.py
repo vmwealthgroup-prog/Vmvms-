@@ -108,15 +108,14 @@ class PaperNextCandleFillSimulator:
         with self._connect() as connection:
             eligible = connection.execute(
                 """
-                SELECT order_id, signal_id, signal_candle_timestamp,
-                       fill_candle_timestamp, fill_price
+                SELECT order_id, signal_id, signal_candle_timestamp
                 FROM paper_fill_eligibility
                 WHERE fill_candle_timestamp IS NULL
                 ORDER BY rowid
                 """
             ).fetchall()
 
-        for order_id, signal_id, signal_time, _fill_time, _fill_price in eligible:
+        for order_id, signal_id, signal_time in eligible:
             plan = self.execution.plans.get(signal_id)
             order = self.execution.portfolio.broker.get_order(order_id)
             if plan is None or order is None:
@@ -131,26 +130,26 @@ class PaperNextCandleFillSimulator:
                 OrderStatus.FILLED, OrderStatus.CANCELLED,
                 OrderStatus.REJECTED, OrderStatus.EXPIRED,
             } or order.remaining_quantity <= 0:
-                # A fill may have been committed immediately before a process
-                # crash. Terminal order state is authoritative for replay.
-                with self._connect() as connection:
-                    connection.execute(
-                        """
-                        UPDATE paper_fill_eligibility
-                        SET fill_candle_timestamp = ?, fill_price = ?
-                        WHERE order_id = ? AND fill_candle_timestamp IS NULL
-                        """,
-                        (candle.timestamp.isoformat(), order.average_fill_price, order_id),
-                    )
-                continue
+                # Do not invent a fill timestamp after a crash. The fill journal
+                # does not yet bind its event to a candle, so require reconciliation.
+                self.execution.portfolio.broker.pause_entries()
+                raise RuntimeError(
+                    "Paper order is terminal but its simulator fill record is missing; "
+                    "entries paused for reconciliation"
+                )
 
             direction = 1 if order.side.value == "BUY" else -1
             slippage = self.slippage_bps / 10000.0
             fill_price = candle.open * (1.0 + direction * slippage)
+            fill_quantity = order.remaining_quantity
             self.execution.fill_entry(
                 signal_id=signal_id, fill_price=fill_price,
-                quantity=order.remaining_quantity,
+                quantity=fill_quantity,
             )
+            updated = self.execution.portfolio.broker.get_order(order_id)
+            if updated is None or updated.filled_quantity < order.filled_quantity + fill_quantity:
+                self.execution.portfolio.broker.pause_entries()
+                raise RuntimeError("Paper fill was not durably confirmed")
             with self._connect() as connection:
                 connection.execute(
                     """
@@ -166,7 +165,7 @@ class PaperNextCandleFillSimulator:
                 "order_id": order_id,
                 "symbol": plan.symbol,
                 "side": order.side.value,
-                "quantity": order.remaining_quantity,
+                "quantity": fill_quantity,
                 "signal_candle_timestamp": signal_time,
                 "fill_candle_timestamp": candle.timestamp.isoformat(),
                 "reference_open": candle.open,
