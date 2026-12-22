@@ -55,7 +55,11 @@ class PaperSignalExecutionService:
         self.portfolio = portfolio
         self.protective_exits = protective_exits
         self.plans = plans
-        self._recover_protection()
+        try:
+            self._recover_protection()
+        except Exception:
+            self.portfolio.broker.pause_entries()
+            raise
 
     @staticmethod
     def _idempotency_key(signal_id: str) -> str:
@@ -150,23 +154,31 @@ class PaperSignalExecutionService:
             raise RuntimeError("Paper fill was not confirmed")
         # A crash between fill persistence and this registration is repaired
         # by _recover_protection() when the service is reconstructed.
-        self.protective_exits.register(
-            plan.order_id, stop_price=plan.stop_price,
-            target_price=plan.target_price,
-        )
-        self.plans.set_state(signal_id, PaperPlanState.PROTECTED)
+        try:
+            self.protective_exits.register(
+                plan.order_id, stop_price=plan.stop_price,
+                target_price=plan.target_price,
+            )
+            self.plans.set_state(signal_id, PaperPlanState.PROTECTED)
+        except Exception:
+            self.portfolio.broker.pause_entries()
+            raise
         return position
 
     def process_completed_candle(self, candle: Candle):
         """Run paper-only protective exits and persist completed plan states."""
-        events = self.protective_exits.process_completed_candle(candle)
-        for plan in self.plans.list_plans():
-            if plan.state is not PaperPlanState.PROTECTED or plan.order_id is None:
-                continue
-            position = self.portfolio.get_position(plan.symbol)
-            if position.signed_quantity == 0:
-                self.plans.set_state(plan.signal_id, PaperPlanState.COMPLETED)
-        return events
+        try:
+            events = self.protective_exits.process_completed_candle(candle)
+            for plan in self.plans.list_plans():
+                if plan.state is not PaperPlanState.PROTECTED or plan.order_id is None:
+                    continue
+                position = self.portfolio.get_position(plan.symbol)
+                if position.signed_quantity == 0:
+                    self.plans.set_state(plan.signal_id, PaperPlanState.COMPLETED)
+            return events
+        except Exception:
+            self.portfolio.broker.pause_entries()
+            raise
 
     def _recover_protection(self) -> None:
         """Rebuild missing protection after a crash; fail closed on ambiguity."""
