@@ -1,27 +1,40 @@
-"""Fail-closed local operator login and session API.
-
-This router authenticates the operator only; it deliberately exposes no order actions.
-"""
+"""Fail-closed local operator login and protected paper actions."""
 from __future__ import annotations
 
 import ipaddress
 import time
 from collections import defaultdict, deque
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from backend.app.execution.execution_gateway import (
+    ExecutionSource, PaperExecutionCommand,
+)
+from backend.app.execution.protocol import OrderSide
 from backend.app.security.operator_auth import OperatorAuthenticator
 
 COOKIE_NAME = "vm_operator_session"
-router = APIRouter(prefix="/api/auth", tags=["operator-auth"])
+router = APIRouter(tags=["operator"])
 _attempts: dict[str, deque[float]] = defaultdict(deque)
 _BLOCKED_UNTIL: dict[str, float] = {}
 
 
 class LoginInput(BaseModel):
     password: str = Field(min_length=1, max_length=256)
+
+
+class ManualPaperOrderInput(BaseModel):
+    intent_id: str = Field(min_length=1, max_length=200)
+    symbol: str = Field(min_length=1, max_length=64)
+    side: Literal["BUY", "SELL"]
+    quantity: int = Field(ge=1, le=100000)
+    entry_reference: float = Field(gt=0, allow_inf_nan=False)
+    stop_price: float = Field(gt=0, allow_inf_nan=False)
+    target_price: float = Field(gt=0, allow_inf_nan=False)
+    confirmation: Literal[True]
 
 
 def _local_only(request: Request) -> str:
@@ -55,6 +68,8 @@ def _authenticator(request: Request) -> OperatorAuthenticator:
 
 
 def _validate_session(request: Request) -> OperatorAuthenticator:
+    _local_only(request)
+    _same_origin(request)
     auth = _authenticator(request)
     token = request.cookies.get(COOKIE_NAME)
     csrf = request.headers.get("x-csrf-token")
@@ -63,7 +78,7 @@ def _validate_session(request: Request) -> OperatorAuthenticator:
     return auth
 
 
-@router.post("/login")
+@router.post("/api/auth/login")
 def operator_login(payload: LoginInput, request: Request, response: Response):
     client = _local_only(request)
     _same_origin(request)
@@ -90,15 +105,47 @@ def operator_login(payload: LoginInput, request: Request, response: Response):
     return {"authenticated": True, "csrf_token": session.csrf_token, "expires_at": session.expires_at}
 
 
-@router.get("/me")
+@router.get("/api/auth/me")
 def operator_me(request: Request):
-    auth = _validate_session(request)
+    _validate_session(request)
     return {"authenticated": True, "session_valid": True}
 
 
-@router.post("/logout")
+@router.post("/api/auth/logout")
 def operator_logout(request: Request, response: Response):
-    _same_origin(request)
     _validate_session(request)
     response.delete_cookie(COOKIE_NAME, path="/", httponly=True, secure=True, samesite="strict")
     return {"authenticated": False, "logged_out": True}
+
+
+@router.post("/api/paper/manual-orders")
+def submit_manual_paper_order(payload: ManualPaperOrderInput, request: Request):
+    """Authenticated, explicitly confirmed manual intent through the shared risk gateway."""
+    _validate_session(request)
+    gateway = getattr(request.app.state, "paper_execution_gateway", None)
+    if gateway is None:
+        raise HTTPException(status_code=503, detail="Paper execution gateway is unavailable; no order was submitted.")
+    command = PaperExecutionCommand(
+        intent_id=payload.intent_id,
+        symbol=payload.symbol.strip().upper(),
+        side=OrderSide(payload.side),
+        quantity=payload.quantity,
+        entry_reference=payload.entry_reference,
+        stop_price=payload.stop_price,
+        target_price=payload.target_price,
+        source=ExecutionSource.MANUAL,
+        human_approved=True,
+    )
+    try:
+        plan, order = gateway.execute(command)
+    except (RuntimeError, ValueError) as exc:
+        # Permission, kill-switch, and risk rejections are explicit; never retry here.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "accepted": True,
+        "execution_mode": "PAPER",
+        "signal_id": plan.signal_id,
+        "order_id": order.order_id,
+        "order_status": order.status.value,
+        "live_execution_enabled": False,
+    }
