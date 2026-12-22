@@ -5,6 +5,7 @@ import ipaddress
 import logging
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -39,6 +40,19 @@ from backend.app.strategy.signal_engine import evaluate_momentum_pullback, Signa
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
+operator_allowed_origins = {
+    origin.strip().rstrip("/")
+    for origin in settings.operator_allowed_origins.split(",")
+    if origin.strip()
+}
+app.state.operator_allowed_origins = operator_allowed_origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(operator_allowed_origins),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
+)
 app.include_router(operator_auth_router)
 if settings.operator_password_hash and settings.operator_session_secret:
     try:
