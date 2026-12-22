@@ -46,7 +46,7 @@ def test_next_candle_open_applies_adverse_slippage(tmp_path, side, expected):
     plan, order = execution.submit_approved_signal(
         signal_id=f"test:{side.value}", symbol="TEST", side=side,
         quantity=1, entry_reference=100, stop_price=90 if side is OrderSide.BUY else 110,
-        target_price=110 if side is OrderSide.BUY else 90,
+        target_price=120 if side is OrderSide.BUY else 80,
         risk_context=RiskContext(start_of_day_equity=100000, kill_switch_active=False),
         risk_config=RiskConfig(),
     )
@@ -72,7 +72,7 @@ def test_incomplete_candle_is_rejected(tmp_path):
     signal_time = datetime(2026, 12, 22, 9, 30, tzinfo=timezone.utc)
     plan, _ = execution.submit_approved_signal(
         signal_id="test:incomplete", symbol="TEST", side=OrderSide.BUY,
-        quantity=1, entry_reference=100, stop_price=90, target_price=110,
+        quantity=1, entry_reference=100, stop_price=90, target_price=120,
         risk_context=RiskContext(start_of_day_equity=100000, kill_switch_active=False),
         risk_config=RiskConfig(),
     )
