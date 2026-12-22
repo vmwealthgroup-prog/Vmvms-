@@ -15,6 +15,8 @@ from backend.app.security.operator_auth_api import router as operator_auth_route
 from backend.app.security.operator_auth_dependency import require_operator_session
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.paper_execution_composition import build_paper_execution_components
+from backend.app.strategy.risk import RiskConfig
 from backend.app.execution.paper_portfolio import PaperPortfolio
 from backend.app.execution.journal import SQLitePaperOrderStore
 from backend.app.execution.intent_store import SQLiteOrderIntentStore
@@ -95,7 +97,63 @@ kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=512, ttl_seconds=21600)
 market_quality_store = MarketQualityStore(max_age_seconds=30)
 quality_refresh_worker: MarketQualityRefreshWorker | None = None
+
 strategy_config_store = StrategyConfigStore(settings.paper_database_path)
+
+
+@app.on_event("startup")
+async def initialize_paper_execution_components():
+    """Compose the protected paper lifecycle without exposing order submission."""
+    # Enforce the configured kill switch before any early return or composition work.
+    if settings.global_kill_switch:
+        paper_broker.pause_entries()
+    app.state.paper_execution_components = None
+    app.state.paper_execution_gateway = None
+    app.state.paper_execution_status = {
+        "composed": False,
+        "manual_orders_enabled": False,
+        "strategy_orders_enabled": False,
+        "live_execution_available": False,
+        "reason": "Trusted server-side paper start-of-day equity is not configured.",
+    }
+    if settings.paper_start_of_day_equity_rupees <= 0:
+        return
+
+    try:
+        risk_config = RiskConfig(
+            risk_per_trade_pct=settings.risk_per_trade_pct,
+            max_daily_loss_pct=settings.max_daily_loss_pct,
+            max_consecutive_losses=settings.max_consecutive_losses,
+            max_open_positions=settings.max_open_positions,
+            minimum_reward_risk=settings.min_reward_risk,
+        )
+        components = build_paper_execution_components(
+            broker=paper_broker,
+            database_path=settings.paper_database_path,
+            start_of_day_equity=settings.paper_start_of_day_equity_rupees,
+            risk_config=risk_config,
+        )
+        app.state.paper_execution_components = components
+        app.state.paper_execution_gateway = components.gateway
+        app.state.paper_execution_status = {
+            "composed": True,
+            "manual_orders_enabled": False,
+            "strategy_orders_enabled": False,
+            "live_execution_available": False,
+            "reason": "Paper components are composed; order entry remains locked.",
+        }
+    except Exception:
+        paper_broker.pause_entries()
+        logging.exception("Paper execution composition failed; order entry remains locked.")
+        app.state.paper_execution_components = None
+        app.state.paper_execution_gateway = None
+        app.state.paper_execution_status = {
+            "composed": False,
+            "manual_orders_enabled": False,
+            "strategy_orders_enabled": False,
+            "live_execution_available": False,
+            "reason": "Paper execution recovery or composition failed; entries are locked.",
+        }
 
 
 def scanner_runtime_config() -> ScannerRuntimeConfig:
@@ -305,6 +363,7 @@ def status():
             "fills": paper_order_store.count(),
         },
         "manual_order_api_enabled": False, "resume_api_enabled": False,
+        "paper_execution": getattr(app.state, "paper_execution_status", {"composed": False, "manual_orders_enabled": False, "strategy_orders_enabled": False, "live_execution_available": False, "reason": "Application startup has not completed."}),
         "kotak_connected": kotak_sessions.connected,
         "market_feed": kotak_sfeed.status(),
         "market_history": {

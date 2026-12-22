@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     max_open_positions: int = Field(default=2, ge=1)
     min_reward_risk: float = Field(default=2.0, ge=1)
     paper_database_path: str = "data/vmvms-paper.sqlite3"
+    # Must be set in the trusted server environment before execution composition.
+    paper_start_of_day_equity_rupees: float = Field(default=0, ge=0, le=1000000000)
     operator_password_hash: str = ""
     operator_session_secret: str = ""
     operator_session_ttl_seconds: int = Field(default=1800, ge=60, le=86400)

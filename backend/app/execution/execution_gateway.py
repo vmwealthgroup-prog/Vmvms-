@@ -1,7 +1,7 @@
 """Single paper-only gateway for manual and strategy order intents.
 
-Both entry points share the same risk-checked PaperSignalExecutionService.
-There is deliberately no live-broker route in this gateway.
+Both entry points share one execution service and obtain risk context from
+trusted durable local state. No live-broker route exists here.
 """
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from enum import StrEnum
 from math import isfinite
 from typing import Any
 
+from backend.app.execution.paper_risk_context import PaperRiskContextProvider
 from backend.app.execution.paper_signal_execution import PaperSignalExecutionService
 from backend.app.execution.protocol import OrderSide
-from backend.app.strategy.risk import RiskConfig, RiskContext
+from backend.app.strategy.risk import RiskConfig, validate_risk_config
 
 
 class ExecutionSource(StrEnum):
@@ -61,22 +62,30 @@ class PaperExecutionCommand:
 class PaperExecutionGateway:
     """Permission-check manual/strategy requests before shared paper execution.
 
-    The two source switches default OFF. Enabling either switch only permits
-    paper routing; it never enables or calls a live broker adapter.
+    Source switches default OFF. Enabling either switch permits paper routing
+    only. Current risk context is rebuilt for every request from the local
+    portfolio and durable ledger; callers cannot submit risk figures.
     """
 
     def __init__(
         self,
         *,
         paper_service: PaperSignalExecutionService,
+        risk_context_provider: PaperRiskContextProvider,
+        risk_config: RiskConfig,
         manual_orders_enabled: bool = False,
         strategy_orders_enabled: bool = False,
     ) -> None:
         if not callable(getattr(paper_service, "submit_approved_signal", None)):
             raise ValueError("A risk-gated paper execution service is required")
+        if not callable(getattr(risk_context_provider, "build", None)):
+            raise ValueError("A trusted paper risk context provider is required")
         if not isinstance(manual_orders_enabled, bool) or not isinstance(strategy_orders_enabled, bool):
             raise ValueError("Execution source permissions must be boolean")
+        validate_risk_config(risk_config)
         self._paper_service = paper_service
+        self._risk_context_provider = risk_context_provider
+        self._risk_config = risk_config
         self._manual_orders_enabled = manual_orders_enabled
         self._strategy_orders_enabled = strategy_orders_enabled
 
@@ -84,22 +93,17 @@ class PaperExecutionGateway:
     def live_execution_available(self) -> bool:
         return False
 
-    def execute(
-        self,
-        command: PaperExecutionCommand,
-        *,
-        risk_context: RiskContext,
-        risk_config: RiskConfig,
-    ) -> tuple[Any, Any]:
+    def execute(self, command: PaperExecutionCommand) -> tuple[Any, Any]:
         if not isinstance(command, PaperExecutionCommand):
             raise TypeError("A validated PaperExecutionCommand is required")
-        if not isinstance(risk_context, RiskContext) or not isinstance(risk_config, RiskConfig):
-            raise ValueError("Current risk context and validated risk configuration are required")
         if command.source is ExecutionSource.MANUAL and not self._manual_orders_enabled:
             raise RuntimeError("Manual paper order entry is disabled")
         if command.source is ExecutionSource.STRATEGY and not self._strategy_orders_enabled:
             raise RuntimeError("Strategy paper order execution is disabled")
 
+        # Provider failures deliberately propagate: no stale or caller-supplied
+        # risk context is accepted when the ledger/portfolio cannot be read.
+        risk_context = self._risk_context_provider.build(symbol=command.symbol)
         return self._paper_service.submit_approved_signal(
             signal_id=f"{command.source.value.lower()}:{command.intent_id}",
             symbol=command.symbol,
@@ -109,5 +113,5 @@ class PaperExecutionGateway:
             stop_price=command.stop_price,
             target_price=command.target_price,
             risk_context=risk_context,
-            risk_config=risk_config,
+            risk_config=self._risk_config,
         )
