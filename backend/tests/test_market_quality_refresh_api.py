@@ -48,3 +48,41 @@ def test_quality_refresh_is_local_only(monkeypatch):
         }
     )
     assert response.status_code == 403
+
+
+def test_scanner_readiness_handles_dictionary_fno_universe_rows(monkeypatch):
+    class Catalog:
+        count = 1
+
+        def fno_stock_universe(self):
+            return [{
+                "symbol": "RELIANCE",
+                "active_option_contracts": 12,
+                "cash_instrument_key": None,
+            }]
+
+        def fno_cash_instruments(self):
+            return []
+
+    class Feed:
+        def status(self):
+            return {
+                "connected": False,
+                "stale": True,
+                "subscribed_symbols": [],
+                "subscribed_instruments": 0,
+                "state": "DISCONNECTED",
+            }
+
+    monkeypatch.setattr(main, "kotak_catalog", Catalog())
+    monkeypatch.setattr(main, "kotak_sfeed", Feed())
+    response = TestClient(app).get("/api/scanner/readiness")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["universe_count"] == 1
+    assert payload["ready_count"] == 0
+    assert payload["stocks"][0]["symbol"] == "RELIANCE"
+    assert payload["stocks"][0]["status"] == "UNMAPPED_CASH_INSTRUMENT"
+    assert payload["scanner_can_run_continuously"] is False
+    assert payload["live_execution_enabled"] is False
