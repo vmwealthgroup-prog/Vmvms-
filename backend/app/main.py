@@ -23,6 +23,7 @@ from backend.app.market_data.tick_stream import TickStreamHub
 from backend.app.market_data.kotak_catalog import KotakInstrumentCatalog
 from backend.app.market_data.volume_baseline import calculate_relative_volume
 from backend.app.market_data.quality import MarketQualitySnapshot, MarketQualityStore
+from backend.app.market_data.quality_refresh_worker import MarketQualityRefreshWorker
 from backend.app.market_data.nse_bhavcopy import average_actual_turnover
 from backend.app.market_data.nse_bhavcopy_downloader import NSEBhavcopyDownloader
 from backend.app.market_data.nse_turnover_cache import NSETurnoverCache
@@ -63,6 +64,7 @@ scanner_start_note = "Scanner is stopped; start the complete F&O live feed to in
 kotak_catalog = KotakInstrumentCatalog()
 nse_turnover_cache = NSETurnoverCache(max_entries=512, ttl_seconds=21600)
 market_quality_store = MarketQualityStore(max_age_seconds=30)
+quality_refresh_worker: MarketQualityRefreshWorker | None = None
 strategy_config_store = StrategyConfigStore(settings.paper_database_path)
 
 
@@ -117,6 +119,8 @@ signal_lifecycle = signal_lifecycle_store.load()
 
 @app.on_event("shutdown")
 async def stop_kotak_sfeed_on_shutdown():
+    if quality_refresh_worker is not None:
+        await quality_refresh_worker.stop()
     await kotak_sfeed.stop()
     if continuous_scanner is not None:
         continuous_scanner.stop()
@@ -355,6 +359,7 @@ def scanner_readiness(request: Request):
         "feed_connected": bool(feed.get("connected")),
         "feed_stale": bool(feed.get("stale")),
         "feed_subscribed_count": feed.get("subscribed_instruments", 0),
+        "quality_refresh_worker": quality_refresh_worker.status() if quality_refresh_worker else {"running": False},
         "full_universe_data_ready": bool(rows) and ready == len(rows),
         "scanner_execution_enabled": False,
         "orders_placed": 0,
@@ -851,10 +856,8 @@ def refresh_market_quality(payload: MarketQualityRefreshInput, request: Request)
         raise HTTPException(status_code=502, detail="Market-quality refresh failed. Verify Kotak quote, NSE turnover access and history.") from exc
 
 
-@app.post("/api/market-data/quality/refresh/batch")
-def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, request: Request):
+def _refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput):
     """Refresh up to 50 NSE equities; prime turnover from one full-market NSE archive pass."""
-    require_local_request(request)
     if not kotak_sessions.connected or kotak_sessions.client is None:
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing market quality.")
     if payload.turnover_to_date < payload.turnover_from_date:
@@ -992,6 +995,30 @@ def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, reques
     }
 
 
+
+@app.post("/api/market-data/quality/refresh/batch")
+def refresh_market_quality_batch(payload: MarketQualityRefreshBatchInput, request: Request):
+    require_local_request(request)
+    return _refresh_market_quality_batch(payload)
+
+
+def _run_quality_refresh_batch(keys: list[str], from_date: date, to_date: date):
+    payload = MarketQualityRefreshBatchInput(
+        keys=keys,
+        turnover_from_date=from_date,
+        turnover_to_date=to_date,
+        minimum_turnover_sessions=10,
+    )
+    return _refresh_market_quality_batch(payload)
+
+
+quality_refresh_worker = MarketQualityRefreshWorker(
+    refresh_batch=_run_quality_refresh_batch,
+    interval_seconds=15.0,
+    batch_size=50,
+)
+
+
 @app.post("/api/market-data/nse/turnover")
 def fetch_nse_actual_turnover(payload: NSETurnoverInput, request: Request):
     """Fetch exchange-reported NSE daily turnover; local-only and read-only."""
@@ -1081,6 +1108,12 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
             scanner_start_note = "Feed started, but scanner requires the complete active F&O cash universe."
         try:
             await kotak_sfeed.start(instruments)
+            if required and required.issubset(selected):
+                quality_refresh_worker.start(
+                    keys=[f"{item.instrument.exchange}:{item.instrument.token}" for item in kotak_catalog.fno_cash_instruments()],
+                    turnover_from_date=date.today() - timedelta(days=30),
+                    turnover_to_date=date.today(),
+                )
         except Exception:
             if continuous_scanner is not None:
                 continuous_scanner.stop()
@@ -1100,15 +1133,19 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
 @app.post("/api/kotak/feed/stop")
 async def stop_kotak_feed(request: Request):
     require_local_request(request)
+    if quality_refresh_worker is not None:
+        await quality_refresh_worker.stop()
     await kotak_sfeed.stop()
     if continuous_scanner is not None:
         continuous_scanner.stop()
-    return {"stopped": True, "scanner_stopped": True, "live_execution_enabled": False}
+    return {"stopped": True, "scanner_stopped": True, "quality_refresh_stopped": True, "live_execution_enabled": False}
 
 
 @app.post("/api/kotak/disconnect")
 async def kotak_disconnect(request: Request):
     require_local_request(request)
+    if quality_refresh_worker is not None:
+        await quality_refresh_worker.stop()
     await kotak_sfeed.stop()
     if continuous_scanner is not None:
         continuous_scanner.stop()
@@ -1244,7 +1281,8 @@ def continuous_scanner_status(request: Request):
         "feed_connected": bool(feed.get("connected")),
         "feed_stale": bool(feed.get("stale")),
         "note": scanner_start_note,
-        "quality_refresh_automated": False,
+        "quality_refresh_automated": bool(quality_refresh_worker and quality_refresh_worker.status().get("running")),
+        "quality_refresh_worker": quality_refresh_worker.status() if quality_refresh_worker else {"running": False},
         "orders_placed": 0,
         "live_execution_enabled": False,
     }
