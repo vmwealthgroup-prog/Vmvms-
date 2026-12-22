@@ -37,7 +37,11 @@ def _local_only(request: Request) -> str:
 
 def _same_origin(request: Request) -> None:
     origin = request.headers.get("origin")
-    expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    host = request.headers.get("host", "")
+    host_name = urlsplit("//" + host).hostname
+    if host_name not in {"localhost", "127.0.0.1", "::1", "testserver"}:
+        raise HTTPException(status_code=403, detail="Request host is not allowed.")
+    expected = f"{request.url.scheme}://{host}"
     if not origin or origin.rstrip("/") != expected.rstrip("/"):
         raise HTTPException(status_code=403, detail="Request origin is not allowed.")
 
