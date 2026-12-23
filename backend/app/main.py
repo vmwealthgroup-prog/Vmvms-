@@ -587,6 +587,20 @@ async def stream_market_ticks(websocket: WebSocket):
     if not is_local:
         await websocket.close(code=1008, reason="Local dashboard access only")
         return
+
+    # Browser WebSocket handshakes carry an Origin header. Enforce the same
+    # dashboard allowlist used by the operator session and CORS protections.
+    origin = websocket.headers.get("origin", "").strip().rstrip("/")
+    host_header = websocket.headers.get("host", "").strip()
+    scheme = "https" if websocket.url.scheme == "wss" else "http"
+    expected_origin = f"{scheme}://{host_header}".rstrip("/")
+    if not origin or (
+        origin != expected_origin
+        and origin not in operator_allowed_origins
+    ):
+        await websocket.close(code=1008, reason="WebSocket origin is not allowed")
+        return
+
     await websocket.accept()
     queue = tick_stream_hub.subscribe()
     try:
