@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from backend.app.execution.execution_gateway import ExecutionSource
 from backend.app.execution.protocol import OrderSide
@@ -11,7 +12,7 @@ from backend.app.security.operator_auth import (
     OperatorAuthenticator,
     hash_operator_password,
 )
-from backend.app.security.operator_auth_api import router
+from backend.app.security.operator_auth_api import ManualPaperOrderInput, router
 
 
 PASSWORD = "correct horse battery staple"
@@ -71,11 +72,9 @@ def post_manual_order(client, csrf=None, payload=None):
     headers = {"Origin": ORIGIN}
     if csrf is not None:
         headers["X-CSRF-Token"] = csrf
-    request_payload = payload or ORDER_PAYLOAD
-    headers["Content-Type"] = "application/json"
     return client.post(
         "/api/paper/manual-orders",
-        content=json.dumps(request_payload, allow_nan=True),
+        json=payload or ORDER_PAYLOAD,
         headers=headers,
     )
 
@@ -166,7 +165,6 @@ def test_manual_order_success_uses_shared_gateway_and_returns_paper_only_result(
     "field,value",
     [
         ("quantity", 0),
-        ("entry_reference", float("inf")),
         ("symbol", ""),
     ],
 )
@@ -178,3 +176,10 @@ def test_manual_order_rejects_invalid_payload_before_gateway(field, value):
     response = post_manual_order(client, csrf=csrf, payload=payload)
     assert response.status_code == 422
     assert gateway.commands == []
+
+
+def test_manual_order_model_rejects_non_finite_prices():
+    with pytest.raises(ValidationError):
+        ManualPaperOrderInput.model_validate(
+            {**ORDER_PAYLOAD, "entry_reference": float("inf")}
+        )
