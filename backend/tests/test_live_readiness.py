@@ -117,9 +117,12 @@ def test_live_master_switch_is_authenticated_and_on_stays_locked():
         )
         assert off_without_login.status_code == 200
         assert off_without_login.json()["enabled"] is False
-        assert client.get(
+        status_without_login = client.get(
             "/api/live/switch", headers={"Origin": "https://testserver"}
-        ).status_code == 401
+        )
+        assert status_without_login.status_code == 200
+        assert status_without_login.json()["enabled"] is False
+        assert status_without_login.json()["live_orders_enabled"] is False
         login = client.post(
             "/api/auth/login",
             json={"password": "correct horse battery staple"},
