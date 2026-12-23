@@ -110,6 +110,13 @@ def test_live_master_switch_is_authenticated_and_on_stays_locked():
     app.state.live_master_switch = False
     try:
         client = TestClient(app, base_url="https://testserver")
+        # A local operator can always force the master switch OFF, even after session expiry.
+        off_without_login = client.post(
+            "/api/live/switch", json={"enabled": False},
+            headers={"Origin": "https://testserver"},
+        )
+        assert off_without_login.status_code == 200
+        assert off_without_login.json()["enabled"] is False
         assert client.get(
             "/api/live/switch", headers={"Origin": "https://testserver"}
         ).status_code == 401
