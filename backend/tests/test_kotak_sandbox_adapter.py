@@ -146,3 +146,70 @@ def test_cancel_not_confirmed_by_broker_is_unknown_and_blocked(tmp_path):
 
 def test_production_adapter_remains_unavailable():
     assert production_kotak_adapter_available() is False
+
+
+
+def test_partial_fill_reconciliation_is_durable_and_restart_safe(tmp_path):
+    partial = BrokerOrderSnapshot(
+        client_order_id="sandbox-intent-001", symbol="RELIANCE",
+        side="BUY", quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+        filled_quantity=4, average_fill_price=Decimal("250.15"),
+        broker_order_id="broker-123",
+    )
+    transport = FakeSandboxTransport()
+    adapter, store = build(tmp_path, transport)
+    adapter.submit(make_order())
+    transport.orders = [partial]
+
+    first = adapter.reconcile(make_order())
+    assert first.state is ReconciliationState.MATCHED
+    assert first.matched_order.filled_quantity == 4
+
+    # A new adapter instance reads the same durable event history.
+    restarted = SandboxKotakAdapter(
+        intent_store=store, transport=transport, sandbox_mode=True
+    )
+    events = restarted.list_order_events("sandbox-intent-001")
+    assert len(events) == 1
+    assert events[0].state is NormalizedOrderState.PARTIALLY_FILLED
+    assert events[0].filled_quantity == 4
+    assert events[0].average_fill_price == "250.15"
+    assert events[0].broker_order_id == "broker-123"
+
+
+def test_replayed_identical_broker_snapshot_is_deduplicated(tmp_path):
+    partial = BrokerOrderSnapshot(
+        client_order_id="sandbox-intent-001", symbol="RELIANCE",
+        side="BUY", quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+        filled_quantity=4, average_fill_price=Decimal("250.15"),
+    )
+    transport = FakeSandboxTransport()
+    adapter, _ = build(tmp_path, transport)
+    adapter.submit(make_order())
+    transport.orders = [partial]
+
+    adapter.reconcile(make_order())
+    adapter.reconcile(make_order())
+    assert len(adapter.list_order_events("sandbox-intent-001")) == 1
+
+
+def test_fill_progression_is_preserved_as_distinct_events(tmp_path):
+    transport = FakeSandboxTransport()
+    adapter, _ = build(tmp_path, transport)
+    adapter.submit(make_order())
+    transport.orders = [BrokerOrderSnapshot(
+        client_order_id="sandbox-intent-001", symbol="RELIANCE",
+        side="BUY", quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+        filled_quantity=3, average_fill_price=Decimal("250.10"),
+    )]
+    adapter.reconcile(make_order())
+    transport.orders = [BrokerOrderSnapshot(
+        client_order_id="sandbox-intent-001", symbol="RELIANCE",
+        side="BUY", quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+        filled_quantity=6, average_fill_price=Decimal("250.20"),
+    )]
+    adapter.reconcile(make_order())
+
+    events = adapter.list_order_events("sandbox-intent-001")
+    assert [event.filled_quantity for event in events] == [3, 6]
+    assert all(event.state is NormalizedOrderState.PARTIALLY_FILLED for event in events)
