@@ -1,18 +1,15 @@
-"""Sandbox-only Kotak adapter contract.
+"""Sandbox-only Kotak adapter contract with durable cancel reconciliation.
 
-The transport is injected by tests or an explicitly isolated sandbox harness.
-This module does not import the Kotak SDK, read credentials, or connect to a
-production endpoint. Never wire this adapter to the live application route.
+The transport is injected by tests or an isolated sandbox harness. No Kotak SDK,
+credentials, production endpoint, or production network access is implemented.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import sqlite3
 from typing import Protocol
 
-from backend.app.execution.intent_store import (
-    IntentState,
-    SQLiteOrderIntentStore,
-)
+from backend.app.execution.intent_store import IntentState, SQLiteOrderIntentStore
 from backend.app.execution.live_order_safety import (
     BrokerOrderSnapshot,
     LiveLimitOrder,
@@ -23,13 +20,9 @@ from backend.app.execution.live_order_safety import (
 
 
 class SandboxOrderTransport(Protocol):
-    """Narrow fake/sandbox boundary; production transport is intentionally absent."""
-
-    def place_order(self, payload: dict[str, object]) -> BrokerOrderSnapshot:
-        ...
-
-    def list_orders(self) -> list[BrokerOrderSnapshot]:
-        ...
+    def place_order(self, payload: dict[str, object]) -> BrokerOrderSnapshot: ...
+    def list_orders(self) -> list[BrokerOrderSnapshot]: ...
+    def cancel_order(self, client_order_id: str) -> object: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,29 +33,43 @@ class SandboxSubmissionResult:
     message: str
 
 
-class SandboxKotakAdapter:
-    """Submit only through an injected non-production transport.
+@dataclass(frozen=True, slots=True)
+class SandboxCancelResult:
+    state: str
+    broker_order: BrokerOrderSnapshot | None
+    message: str
 
-    Idempotency reservation is durable and happens before the transport call.
-    A repeated key never causes a second placement. Any exception or uncertain
-    response leaves a blocking UNKNOWN intent for explicit reconciliation.
-    """
+
+class SandboxKotakAdapter:
+    """Injected sandbox transport with durable submit and cancel idempotency."""
 
     def __init__(
-        self,
-        *,
-        intent_store: SQLiteOrderIntentStore,
-        transport: SandboxOrderTransport,
-        sandbox_mode: bool = False,
+        self, *, intent_store: SQLiteOrderIntentStore,
+        transport: SandboxOrderTransport, sandbox_mode: bool = False,
     ) -> None:
         if sandbox_mode is not True:
             raise RuntimeError("Sandbox mode must be explicitly enabled")
-        if not callable(getattr(transport, "place_order", None)):
-            raise ValueError("An injected sandbox transport is required")
-        if not callable(getattr(transport, "list_orders", None)):
-            raise ValueError("Sandbox transport must support order reconciliation")
+        for method in ("place_order", "list_orders", "cancel_order"):
+            if not callable(getattr(transport, method, None)):
+                raise ValueError(f"Sandbox transport must support {method}")
         self._intent_store = intent_store
         self._transport = transport
+        self._database_path = intent_store.database_path
+        with self._connect() as connection:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS sandbox_cancel_intents (
+                    client_order_id TEXT PRIMARY KEY,
+                    state TEXT NOT NULL CHECK (
+                        state IN ('REQUESTED', 'UNKNOWN', 'CANCELLED')
+                    ),
+                    detail TEXT NOT NULL DEFAULT ''
+                )
+            """)
+
+    def _connect(self):
+        connection = sqlite3.connect(self._database_path, timeout=10)
+        connection.execute("PRAGMA busy_timeout = 10000")
+        return connection
 
     @staticmethod
     def _payload(order: LiveLimitOrder) -> dict[str, object]:
@@ -80,82 +87,122 @@ class SandboxKotakAdapter:
     def submit(self, order: LiveLimitOrder) -> SandboxSubmissionResult:
         if not isinstance(order, LiveLimitOrder):
             raise ValueError("A validated LiveLimitOrder is required")
-        payload = self._payload(order)
-        claim = self._intent_store.claim(order.client_order_id, payload)
+        claim = self._intent_store.claim(order.client_order_id, self._payload(order))
         if not claim.created:
             return SandboxSubmissionResult(
-                state="BLOCKED_DUPLICATE",
-                internal_order_id=claim.intent.internal_order_id,
-                broker_order=None,
-                message=(
-                    "This idempotency key already exists; no second placement was sent. "
-                    "Reconcile the existing intent before any further action."
-                ),
+                "BLOCKED_DUPLICATE", claim.intent.internal_order_id, None,
+                "This idempotency key already exists; no second placement was sent. Reconcile first.",
             )
-
         try:
-            broker_order = self._transport.place_order(payload)
+            broker_order = self._transport.place_order(self._payload(order))
         except Exception as exc:
             self._intent_store.set_state(order.client_order_id, IntentState.UNKNOWN)
             return SandboxSubmissionResult(
-                state="UNKNOWN",
-                internal_order_id=claim.intent.internal_order_id,
-                broker_order=None,
-                message=f"Sandbox transport outcome is uncertain; reconcile before retrying ({type(exc).__name__}).",
+                "UNKNOWN", claim.intent.internal_order_id, None,
+                f"Sandbox transport outcome is uncertain; reconcile before retrying ({type(exc).__name__}).",
             )
-
         if not isinstance(broker_order, BrokerOrderSnapshot):
             self._intent_store.set_state(order.client_order_id, IntentState.UNKNOWN)
             return SandboxSubmissionResult(
-                state="UNKNOWN",
-                internal_order_id=claim.intent.internal_order_id,
-                broker_order=None,
-                message="Sandbox response was not normalized; intent is blocked pending reconciliation.",
+                "UNKNOWN", claim.intent.internal_order_id, None,
+                "Sandbox response was not normalized; intent remains blocked.",
             )
-
-        reconciliation = reconcile_order_intent(
-            client_order_id=order.client_order_id,
-            symbol=order.symbol,
-            side=order.side,
-            quantity=order.quantity,
-            broker_orders=[broker_order],
+        result = reconcile_order_intent(
+            client_order_id=order.client_order_id, symbol=order.symbol,
+            side=order.side, quantity=order.quantity, broker_orders=[broker_order],
         )
-        if reconciliation.state is ReconciliationState.REJECTED:
+        if result.state is ReconciliationState.REJECTED:
             self._intent_store.set_state(order.client_order_id, IntentState.REJECTED)
-            return SandboxSubmissionResult(
-                state="REJECTED",
-                internal_order_id=claim.intent.internal_order_id,
-                broker_order=broker_order,
-                message=reconciliation.message,
-            )
-        if reconciliation.state is not ReconciliationState.MATCHED:
+            return SandboxSubmissionResult("REJECTED", claim.intent.internal_order_id, broker_order, result.message)
+        if result.state is not ReconciliationState.MATCHED:
             self._intent_store.set_state(order.client_order_id, IntentState.UNKNOWN)
-            return SandboxSubmissionResult(
-                state="UNKNOWN",
-                internal_order_id=claim.intent.internal_order_id,
-                broker_order=broker_order,
-                message=reconciliation.message,
-            )
-
+            return SandboxSubmissionResult("UNKNOWN", claim.intent.internal_order_id, broker_order, result.message)
         self._intent_store.set_state(order.client_order_id, IntentState.SUBMITTED)
         return SandboxSubmissionResult(
-            state="SUBMITTED",
-            internal_order_id=claim.intent.internal_order_id,
-            broker_order=broker_order,
-            message="Sandbox order accepted and matched to the durable local intent.",
+            "SUBMITTED", claim.intent.internal_order_id, broker_order,
+            "Sandbox order accepted and matched to the durable local intent.",
         )
 
     def reconcile(self, order: LiveLimitOrder):
-        intent = self._intent_store.get(order.client_order_id)
-        if intent is None:
+        if self._intent_store.get(order.client_order_id) is None:
             raise ValueError("No durable order intent exists for this client_order_id")
-        broker_orders = self._transport.list_orders()
         return reconcile_order_intent(
-            client_order_id=order.client_order_id,
-            symbol=order.symbol,
-            side=order.side,
-            quantity=order.quantity,
-            broker_orders=broker_orders,
+            client_order_id=order.client_order_id, symbol=order.symbol,
+            side=order.side, quantity=order.quantity,
+            broker_orders=self._transport.list_orders(),
+        )
+
+    def cancel(self, order: LiveLimitOrder) -> SandboxCancelResult:
+        """Request one sandbox cancellation and confirm it from a fresh order list.
+
+        The durable cancel reservation is created before calling transport.
+        Timeouts or non-cancelled snapshots remain UNKNOWN and cannot be retried
+        automatically. This method is not exposed by the production application.
+        """
+        if not isinstance(order, LiveLimitOrder):
+            raise ValueError("A validated LiveLimitOrder is required")
+        intent = self._intent_store.get(order.client_order_id)
+        if intent is None or intent.state is not IntentState.SUBMITTED:
+            raise RuntimeError("Only a submitted, durably recorded sandbox order can be cancelled")
+
+        before = self.reconcile(order)
+        if before.state is not ReconciliationState.MATCHED or before.matched_order is None:
+            return SandboxCancelResult("BLOCKED_RECONCILIATION", before.matched_order, before.message)
+        if before.matched_order.state is not NormalizedOrderState.OPEN:
+            return SandboxCancelResult(
+                "ALREADY_FINAL", before.matched_order,
+                "Broker order is not OPEN; no cancellation request was sent.",
+            )
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT state FROM sandbox_cancel_intents WHERE client_order_id = ?",
+                (order.client_order_id,),
+            ).fetchone()
+            if existing:
+                return SandboxCancelResult(
+                    "BLOCKED_DUPLICATE_CANCEL", before.matched_order,
+                    f"Cancellation already recorded as {existing[0]}; do not send it again.",
+                )
+            connection.execute(
+                "INSERT INTO sandbox_cancel_intents(client_order_id, state, detail) VALUES (?, 'REQUESTED', '')",
+                (order.client_order_id,),
+            )
+
+        try:
+            self._transport.cancel_order(order.client_order_id)
+        except Exception as exc:
+            with self._connect() as connection:
+                connection.execute(
+                    "UPDATE sandbox_cancel_intents SET state='UNKNOWN', detail=? WHERE client_order_id=?",
+                    (type(exc).__name__, order.client_order_id),
+                )
+            return SandboxCancelResult(
+                "UNKNOWN", None,
+                f"Cancellation outcome is uncertain; reconcile manually before any further action ({type(exc).__name__}).",
+            )
+
+        after = self.reconcile(order)
+        if (
+            after.state is ReconciliationState.MATCHED
+            and after.matched_order is not None
+            and after.matched_order.state is NormalizedOrderState.CANCELLED
+        ):
+            with self._connect() as connection:
+                connection.execute(
+                    "UPDATE sandbox_cancel_intents SET state='CANCELLED', detail='Broker confirmed cancellation' WHERE client_order_id=?",
+                    (order.client_order_id,),
+                )
+            return SandboxCancelResult("CANCELLED", after.matched_order, "Broker snapshot confirms cancellation.")
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE sandbox_cancel_intents SET state='UNKNOWN', detail=? WHERE client_order_id=?",
+                (after.state.value, order.client_order_id),
+            )
+        return SandboxCancelResult(
+            "UNKNOWN", after.matched_order,
+            "Broker has not confirmed cancellation; do not send another cancel request automatically.",
         )
 
 
