@@ -1572,14 +1572,14 @@ def live_master_switch_status(_: None = Depends(require_operator_session)):
 
 
 @app.post("/api/live/switch")
-def set_live_master_switch(payload: LiveMasterSwitchInput, request: Request,
-                           _: None = Depends(require_operator_session)):
-    """OFF is always available; ON is refused until every live release gate is real."""
+def set_live_master_switch(payload: LiveMasterSwitchInput, request: Request):
+    """Local OFF is always available; ON requires authenticated release checks."""
     require_local_request(request)
     if not payload.enabled:
         app.state.live_master_switch = False
         return {"enabled": False, "status": "OFF", "live_orders_enabled": False,
                 "message": "Live trading is OFF. No broker order was sent."}
+    require_operator_session(request)
     readiness = live_trading_readiness(_=None)
     blockers = readiness.get("blockers", [])
     if blockers or not KotakLiveBroker().execution_available:
