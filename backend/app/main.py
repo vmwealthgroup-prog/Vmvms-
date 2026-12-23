@@ -44,6 +44,7 @@ from backend.app.strategy.signal_engine import evaluate_momentum_pullback, Signa
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="1.0.0")
+app.state.live_master_switch = False
 operator_allowed_origins = {
     origin.strip().rstrip("/")
     for origin in settings.operator_allowed_origins.split(",")
@@ -224,6 +225,10 @@ def require_local_request(request: Request):
         is_local = host == "testclient"
     if not is_local:
         raise HTTPException(status_code=403, detail="Kotak credential entry is local-only until authenticated HTTPS dashboard access is implemented.")
+
+
+class LiveMasterSwitchInput(BaseModel):
+    enabled: bool
 
 
 class KotakLoginInput(BaseModel):
@@ -1558,6 +1563,39 @@ def save_strategy_config(payload: StrategyConfigInput, request: Request, _: None
         "live_execution_enabled": False,
         "message": "Configuration saved. Auto Trade remains disabled until the continuous scanner, quality gates and paper orchestration are connected and validated.",
     }
+
+
+@app.get("/api/live/switch")
+def live_master_switch_status(request: Request):
+    """Expose only the local, permanently fail-closed switch state."""
+    require_local_request(request)
+    return {"enabled": False, "status": "LOCKED", "live_orders_enabled": False}
+
+
+@app.post("/api/live/switch")
+def set_live_master_switch(payload: LiveMasterSwitchInput, request: Request):
+    """Local OFF is always available; ON requires authenticated release checks."""
+    require_local_request(request)
+    if not payload.enabled:
+        app.state.live_master_switch = False
+        return {"enabled": False, "status": "OFF", "live_orders_enabled": False,
+                "message": "Live trading is OFF. No broker order was sent."}
+    require_operator_session(request)
+    readiness = live_trading_readiness(_=None)
+    blockers = readiness.get("blockers", [])
+    if blockers or not KotakLiveBroker().execution_available:
+        app.state.live_master_switch = False
+        raise HTTPException(status_code=409, detail={
+            "message": "LIVE switch is locked. Resolve all release blockers first.",
+            "enabled": False, "live_orders_enabled": False, "blockers": blockers,
+        })
+    app.state.live_master_switch = False
+    raise HTTPException(status_code=409, detail={
+        "message": "Live execution release has not been separately approved.",
+        "enabled": False, "live_orders_enabled": False,
+        "blockers": [{"code": "release_approval_missing",
+                      "message": "A separately reviewed production release is required."}],
+    })
 
 
 @app.get("/api/live/readiness")
