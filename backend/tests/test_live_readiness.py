@@ -88,3 +88,53 @@ def test_live_readiness_endpoint_is_authenticated_and_read_only(monkeypatch):
     finally:
         app.state.operator_authenticator = previous_auth
         app.state.operator_allowed_origins = previous_origins
+
+
+def test_live_master_switch_is_authenticated_and_on_stays_locked():
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+    from backend.app.security.operator_auth import OperatorAuthenticator, hash_operator_password
+
+    previous_auth = getattr(app.state, "operator_authenticator", None)
+    previous_origins = getattr(app.state, "operator_allowed_origins", None)
+    previous_switch = getattr(app.state, "live_master_switch", False)
+    app.state.operator_authenticator = OperatorAuthenticator(
+        password_hash=hash_operator_password(
+            "correct horse battery staple", salt=b"0123456789abcdef"
+        ),
+        session_secret="s" * 48,
+        session_ttl_seconds=300,
+    )
+    app.state.operator_allowed_origins = set()
+    app.state.live_master_switch = False
+    try:
+        client = TestClient(app, base_url="https://testserver")
+        assert client.get(
+            "/api/live/switch", headers={"Origin": "https://testserver"}
+        ).status_code == 401
+        login = client.post(
+            "/api/auth/login",
+            json={"password": "correct horse battery staple"},
+            headers={"Origin": "https://testserver"},
+        )
+        assert login.status_code == 200
+        headers = {
+            "Origin": "https://testserver",
+            "X-CSRF-Token": login.json()["csrf_token"],
+        }
+
+        off = client.post("/api/live/switch", json={"enabled": False}, headers=headers)
+        assert off.status_code == 200
+        assert off.json()["enabled"] is False
+        assert off.json()["live_orders_enabled"] is False
+
+        on = client.post("/api/live/switch", json={"enabled": True}, headers=headers)
+        assert on.status_code == 409
+        assert on.json()["detail"]["enabled"] is False
+        assert on.json()["detail"]["live_orders_enabled"] is False
+        assert app.state.live_master_switch is False
+    finally:
+        app.state.operator_authenticator = previous_auth
+        app.state.operator_allowed_origins = previous_origins
+        app.state.live_master_switch = previous_switch
