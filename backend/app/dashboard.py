@@ -25,6 +25,12 @@ button{border:0;border-radius:8px;padding:12px 16px;margin:16px 8px 0 0;font-wei
 <h1>VM-VMS 1.0 — Kotak Neo</h1>
 <p class="muted">Market-data connection only. This dashboard does not place broker orders. VM-VMS remains PAPER mode with live execution disabled.</p>
 <div class="card">
+<h2>LIVE Trading — Master Switch</h2>
+<p class="muted">One switch controls live-trading permission. OFF blocks all new live orders. ON is available only after every broker, feed, reconciliation and safety check passes. Turning it ON never places an order.</p>
+<button class="secondary" id="liveMasterSwitch" type="button" aria-pressed="false">LIVE: OFF</button>
+<div class="status warning" id="liveMasterStatus">LIVE is OFF and locked. Production Kotak order execution is not available.</div>
+</div>
+<div class="card">
 <h2>1. Kotak login</h2>
 <p class="muted">Enter the Consumer Key from Kotak Neo Trade API, registered mobile number, UCC and your current 6-digit authenticator TOTP.</p>
 <label>Consumer Key</label><input id="consumer" autocomplete="off" spellcheck="false">
@@ -125,6 +131,37 @@ async function post(path,body={}) {
  return data;
 }
 function show(message,good=false){$("status").textContent="Status: "+message;$("status").className="status "+(good?"ok":"");}
+async function refreshLiveMasterSwitch(){
+ const button=$("liveMasterSwitch"),status=$("liveMasterStatus");
+ button.disabled=true;
+ try{
+  const response=await fetch("/api/live/switch");
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||"Switch status unavailable");
+  button.textContent="LIVE: OFF";button.setAttribute("aria-pressed","false");
+  status.textContent="LIVE is OFF and locked. Live orders enabled: No.";
+ }catch(error){status.textContent="LIVE status unavailable: "+error.message;}
+ finally{button.disabled=false;}
+}
+$("liveMasterSwitch").onclick=async()=>{
+ const button=$("liveMasterSwitch"),status=$("liveMasterStatus");
+ const enabling=button.getAttribute("aria-pressed")!=="true";
+ button.disabled=true;
+ try{
+  const response=await fetch("/api/live/switch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:enabling})});
+  const data=await response.json();
+  if(!response.ok){
+   const detail=data.detail||{};
+   button.textContent="LIVE: OFF";button.setAttribute("aria-pressed","false");
+   status.textContent=(detail.message||"LIVE remains OFF.")+" "+(detail.blockers||[]).map(x=>x.message).join(" ");
+   status.className="status warning";return;
+  }
+  button.textContent="LIVE: OFF";button.setAttribute("aria-pressed","false");
+  status.textContent=data.message||"LIVE is OFF.";
+ }catch(error){status.textContent="LIVE remains OFF: "+error.message;status.className="status warning";}
+ finally{button.disabled=false;}
+};
+
 $("login").onclick=async()=>{
  try{
   const data=await post("/api/kotak/login",{consumer_key:$("consumer").value,mobile_number:$("mobile").value,ucc:$("ucc").value,totp:$("totp").value});
@@ -511,5 +548,5 @@ $("saveRisk").onclick=async()=>{
  }catch(e){setRiskStatus(e.message);}
 };
 async function refresh(){try{const s=await (await fetch("/api/kotak/status")).json();show(s.connected?"Connected — market-data session ready":s.login_pending?"Login step completed — MPIN validation required":"Not connected",s.connected);await refreshFeed();}catch(e){}}
-loadRiskConfig();refresh();refreshSignalLists();
+loadRiskConfig();refresh();refreshSignalLists();refreshLiveMasterSwitch();
 </script></body></html>"""
