@@ -616,7 +616,7 @@ async def stream_market_ticks(websocket: WebSocket):
 
 
 @app.post("/api/kotak/login")
-async def kotak_login(payload: KotakLoginInput, request: Request):
+async def kotak_login(payload: KotakLoginInput, request: Request, _operator_session: None = Depends(require_operator_session)): 
     require_local_request(request)
     if quality_refresh_worker is not None:
         await quality_refresh_worker.stop()
@@ -633,7 +633,7 @@ async def kotak_login(payload: KotakLoginInput, request: Request):
 
 
 @app.post("/api/kotak/validate")
-def kotak_validate(payload: KotakMpinInput, request: Request):
+def kotak_validate(payload: KotakMpinInput, request: Request, _operator_session: None = Depends(require_operator_session)): 
     require_local_request(request)
     try:
         kotak_sessions.validate_mpin(payload.mpin)
@@ -647,7 +647,7 @@ def kotak_validate(payload: KotakMpinInput, request: Request):
 
 
 @app.post("/api/kotak/instruments/refresh")
-def refresh_kotak_instruments(request: Request):
+def refresh_kotak_instruments(request: Request, _operator_session: None = Depends(require_operator_session)): 
     require_local_request(request)
     if not kotak_sessions.connected or kotak_sessions.client is None:
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before refreshing the instrument master.")
@@ -1231,7 +1231,7 @@ async def _cleanup_failed_kotak_feed_start() -> None:
 
 
 @app.post("/api/kotak/feed/start")
-async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
+async def start_kotak_feed(payload: KotakFeedStartInput, request: Request, _operator_session: None = Depends(require_operator_session)): 
     require_local_request(request)
     if not kotak_sessions.connected:
         raise HTTPException(status_code=409, detail="Connect Kotak Neo before starting the market feed.")
@@ -1284,7 +1284,7 @@ async def start_kotak_feed(payload: KotakFeedStartInput, request: Request):
 
 
 @app.post("/api/kotak/feed/stop")
-async def stop_kotak_feed(request: Request):
+async def stop_kotak_feed(request: Request, _operator_session: None = Depends(require_operator_session)): 
     require_local_request(request)
     if quality_refresh_worker is not None:
         await quality_refresh_worker.stop()
@@ -1295,7 +1295,7 @@ async def stop_kotak_feed(request: Request):
 
 
 @app.post("/api/kotak/disconnect")
-async def kotak_disconnect(request: Request):
+async def kotak_disconnect(request: Request, _operator_session: None = Depends(require_operator_session)): 
     require_local_request(request)
     if quality_refresh_worker is not None:
         await quality_refresh_worker.stop()
