@@ -161,3 +161,16 @@ def test_order_report_is_read_only_and_validates_response(tmp_path):
     with pytest.raises(RuntimeError, match="disabled"):
         disabled, _ = build(tmp_path, client)
         disabled.order_report()
+
+
+
+def test_nested_sdk_success_response_is_recognized(tmp_path):
+    client = FakeKotakClient(
+        response={"data": {"stat": "Ok", "data": [{"nOrdNo": "KOTAK-NESTED"}]}}
+    )
+    adapter, store = build(tmp_path, client, enabled=True)
+    request, risk_order = make_pair()
+    result = adapter.submit(request=request, risk_order=risk_order)
+    assert result.state == "SUBMITTED"
+    assert result.broker_order_id == "KOTAK-NESTED"
+    assert store.get("live-test-001").state is IntentState.SUBMITTED
