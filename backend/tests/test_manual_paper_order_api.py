@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -70,9 +71,11 @@ def post_manual_order(client, csrf=None, payload=None):
     headers = {"Origin": ORIGIN}
     if csrf is not None:
         headers["X-CSRF-Token"] = csrf
+    request_payload = payload or ORDER_PAYLOAD
+    headers["Content-Type"] = "application/json"
     return client.post(
         "/api/paper/manual-orders",
-        json=payload or ORDER_PAYLOAD,
+        content=json.dumps(request_payload, allow_nan=True),
         headers=headers,
     )
 
