@@ -87,6 +87,14 @@ class KotakProductionAdapter:
             raise ValueError("Kotak order tag must match the durable client order ID")
 
     @staticmethod
+    def _response_status(response: dict[str, Any]) -> str:
+        data = response.get("data")
+        nested_status = data.get("stat") or data.get("status") if isinstance(data, dict) else None
+        return str(
+            response.get("stat") or response.get("status") or nested_status or ""
+        ).strip().lower()
+
+    @staticmethod
     def _response_data(response: Any) -> dict[str, Any] | None:
         if not isinstance(response, dict):
             return None
@@ -157,13 +165,7 @@ class KotakProductionAdapter:
             )
 
         response_data = self._response_data(response) or {}
-        status = str(
-            response_data.get("stat")
-            or response.get("stat")
-            or response_data.get("status")
-            or response.get("status")
-            or ""
-        ).strip().lower()
+        status = self._response_status(response)
         if status in {"not_ok", "error", "rejected", "failure", "failed"}:
             self._intent_store.set_state(
                 risk_order.client_order_id, IntentState.REJECTED
