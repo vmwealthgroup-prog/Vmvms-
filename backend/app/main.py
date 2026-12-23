@@ -1566,8 +1566,9 @@ def save_strategy_config(payload: StrategyConfigInput, request: Request, _: None
 
 
 @app.get("/api/live/switch")
-def live_master_switch_status(_: None = Depends(require_operator_session)):
-    """Return the one user-facing live master-switch state; never enables execution."""
+def live_master_switch_status(request: Request):
+    """Expose only the local, permanently fail-closed switch state."""
+    require_local_request(request)
     return {"enabled": False, "status": "LOCKED", "live_orders_enabled": False}
 
 
