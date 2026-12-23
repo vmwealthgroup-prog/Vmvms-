@@ -1,0 +1,147 @@
+"""Pure validation and reconciliation primitives for a future Kotak adapter.
+
+No SDK calls, credentials, network access, or order submission are implemented
+here. The adapter must call these checks before any future broker integration.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from enum import StrEnum
+from typing import Iterable
+
+
+class NormalizedOrderState(StrEnum):
+    OPEN = "OPEN"
+    COMPLETE = "COMPLETE"
+    REJECTED = "REJECTED"
+    CANCELLED = "CANCELLED"
+    UNKNOWN = "UNKNOWN"
+
+
+class ReconciliationState(StrEnum):
+    MATCHED = "MATCHED"
+    REJECTED = "REJECTED"
+    NOT_FOUND = "NOT_FOUND"
+    AMBIGUOUS = "AMBIGUOUS"
+    MISMATCH = "MISMATCH"
+
+
+def _decimal(value: object, label: str) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a finite positive number")
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f"{label} must be a finite positive number") from exc
+    if not result.is_finite() or result <= 0:
+        raise ValueError(f"{label} must be a finite positive number")
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class LiveLimitOrder:
+    client_order_id: str
+    symbol: str
+    exchange: str
+    side: str
+    quantity: int
+    limit_price: Decimal
+    lot_size: int
+    tick_size: Decimal
+    max_notional: Decimal
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.client_order_id, str) or not self.client_order_id.strip() or len(self.client_order_id) > 200:
+            raise ValueError("A stable client_order_id is required")
+        if not isinstance(self.symbol, str) or not self.symbol.strip() or len(self.symbol) > 64:
+            raise ValueError("A valid trading symbol is required")
+        if self.exchange not in {"NSE", "NFO", "BSE", "BFO", "MCX"}:
+            raise ValueError("Unsupported exchange")
+        if self.side not in {"BUY", "SELL"}:
+            raise ValueError("Side must be BUY or SELL")
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int) or self.quantity < 1:
+            raise ValueError("Quantity must be a positive integer")
+        if isinstance(self.lot_size, bool) or not isinstance(self.lot_size, int) or self.lot_size < 1:
+            raise ValueError("Lot size must be a positive integer")
+        if self.quantity % self.lot_size:
+            raise ValueError("Quantity must be a whole multiple of the instrument lot size")
+        price = _decimal(self.limit_price, "limit_price")
+        tick = _decimal(self.tick_size, "tick_size")
+        ceiling = _decimal(self.max_notional, "max_notional")
+        if price % tick != 0:
+            raise ValueError("Limit price must align exactly to the instrument tick size")
+        if price * self.quantity > ceiling:
+            raise ValueError("Order notional exceeds the configured maximum")
+        object.__setattr__(self, "limit_price", price)
+        object.__setattr__(self, "tick_size", tick)
+        object.__setattr__(self, "max_notional", ceiling)
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerOrderSnapshot:
+    client_order_id: str
+    symbol: str
+    side: str
+    quantity: int
+    state: NormalizedOrderState
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationResult:
+    state: ReconciliationState
+    matched_order: BrokerOrderSnapshot | None
+    message: str
+
+
+def reconcile_order_intent(
+    *,
+    client_order_id: str,
+    symbol: str,
+    side: str,
+    quantity: int,
+    broker_orders: Iterable[BrokerOrderSnapshot],
+) -> ReconciliationResult:
+    """Match one durable local intent against a normalized broker snapshot.
+
+    Missing or duplicate broker matches are never interpreted as permission
+    to retry. Callers must keep the intent blocked pending further review.
+    """
+    matches = [
+        order for order in broker_orders
+        if order.client_order_id == client_order_id
+    ]
+    if not matches:
+        return ReconciliationResult(
+            ReconciliationState.NOT_FOUND, None,
+            "Broker snapshot contains no matching order; do not retry automatically.",
+        )
+    if len(matches) != 1:
+        return ReconciliationResult(
+            ReconciliationState.AMBIGUOUS, None,
+            "Multiple broker orders share this client order ID; manual reconciliation is required.",
+        )
+    order = matches[0]
+    if (
+        order.symbol != symbol
+        or order.side != side
+        or order.quantity != quantity
+    ):
+        return ReconciliationResult(
+            ReconciliationState.MISMATCH, order,
+            "Broker order details differ from the durable local intent; block further execution.",
+        )
+    if order.state is NormalizedOrderState.REJECTED:
+        return ReconciliationResult(
+            ReconciliationState.REJECTED, order,
+            "Broker confirms rejection; retain the audit record and require a new approved intent.",
+        )
+    if order.state is NormalizedOrderState.UNKNOWN:
+        return ReconciliationResult(
+            ReconciliationState.AMBIGUOUS, order,
+            "Broker order state is unknown; do not retry automatically.",
+        )
+    return ReconciliationResult(
+        ReconciliationState.MATCHED, order,
+        "Broker order uniquely matches the durable local intent.",
+    )
