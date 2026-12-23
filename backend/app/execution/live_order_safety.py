@@ -13,6 +13,7 @@ from typing import Iterable
 
 class NormalizedOrderState(StrEnum):
     OPEN = "OPEN"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
     COMPLETE = "COMPLETE"
     REJECTED = "REJECTED"
     CANCELLED = "CANCELLED"
@@ -85,6 +86,39 @@ class BrokerOrderSnapshot:
     side: str
     quantity: int
     state: NormalizedOrderState
+    filled_quantity: int = 0
+    average_fill_price: Decimal | None = None
+    broker_order_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int) or self.quantity < 1:
+            raise ValueError("Broker order quantity must be a positive integer")
+        if (
+            isinstance(self.filled_quantity, bool)
+            or not isinstance(self.filled_quantity, int)
+            or self.filled_quantity < 0
+            or self.filled_quantity > self.quantity
+        ):
+            raise ValueError("Broker filled quantity must be between zero and order quantity")
+        if self.average_fill_price is not None:
+            object.__setattr__(
+                self, "average_fill_price",
+                _decimal(self.average_fill_price, "average_fill_price"),
+            )
+        if self.filled_quantity > 0 and self.average_fill_price is None:
+            raise ValueError("A positive filled quantity requires an average fill price")
+        if self.filled_quantity == 0 and self.average_fill_price is not None:
+            raise ValueError("An average fill price is not valid when filled quantity is zero")
+        if self.state is NormalizedOrderState.PARTIALLY_FILLED and not (
+            0 < self.filled_quantity < self.quantity
+        ):
+            raise ValueError("PARTIALLY_FILLED requires a positive fill below the total quantity")
+        if self.state is NormalizedOrderState.COMPLETE and self.filled_quantity != self.quantity:
+            raise ValueError("COMPLETE requires the full order quantity to be filled")
+        if self.broker_order_id is not None and (
+            not isinstance(self.broker_order_id, str) or not self.broker_order_id.strip()
+        ):
+            raise ValueError("Broker order ID must be a non-empty string when supplied")
 
 
 @dataclass(frozen=True, slots=True)
