@@ -66,7 +66,7 @@ def test_live_readiness_endpoint_is_authenticated_and_read_only(monkeypatch):
     app.state.operator_allowed_origins = set()
     try:
         client = TestClient(app, base_url="https://testserver")
-        assert client.get("/api/live/readiness").status_code == 401
+        assert client.get("/api/live/readiness", headers={"Origin": "https://testserver"}).status_code == 401
         login = client.post(
             "/api/auth/login",
             json={"password": "correct horse battery staple"},
