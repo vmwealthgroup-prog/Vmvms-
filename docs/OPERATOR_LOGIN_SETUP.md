@@ -2,44 +2,53 @@
 
 VM-VMS operator login is intentionally local-only. Do not expose this backend or its credentials to the public internet.
 
-## 1. Generate a password hash
+## 1. Configure operator credentials automatically (recommended)
 
-From the repository root, with the backend virtual environment active:
+From the repository root, with the backend virtual environment active, run:
+
+```bash
+python -m backend.scripts.setup_local_operator_auth
+```
+
+Choose and confirm a unique password of at least 12 characters. The setup script creates or updates the ignored repository-root `.env` file, generates a random session secret, and preserves unrelated environment settings. If operator credentials already exist, it asks before replacing them.
+
+The script never prints the password, password hash, or session secret. The `.env` file is ignored by Git; never commit or share it.
+
+## 2. Manual configuration (alternative)
+
+Generate a password hash:
 
 ```bash
 python -m backend.scripts.create_operator_password_hash
 ```
 
-Choose a unique password of at least 12 characters. The script prompts without echoing the password and prints only the scrypt hash.
-
-## 2. Configure the backend environment
-
-Add these entries to the backend process's `.env` file. Keep this file out of Git:
+Add these entries to the repository-root `.env` file:
 
 ```dotenv
-OPERATOR_PASSWORD_HASH=<paste-the-generated-scrypt-hash>
-OPERATOR_SESSION_SECRET=<a-random-secret-at-least-32-characters>
+OPERATOR_PASSWORD_HASH=<generated-scrypt-hash>
+OPERATOR_SESSION_SECRET=<random-secret-at-least-32-characters>
 OPERATOR_SESSION_TTL_SECONDS=1800
 OPERATOR_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 ```
 
-Generate the session secret locally with:
+Generate a session secret locally with:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Do not use the example placeholders literally. Restart the backend after changing the environment.
+Do not use the example placeholders literally.
 
-## 3. Start the local dashboard
+## 3. Restart the backend
 
-The dashboard defaults to the backend at `http://127.0.0.1:8000`. If your backend uses a different local URL, set `NEXT_PUBLIC_API_BASE_URL` before starting/building the Next.js frontend, for example:
+Stop Uvicorn with `Ctrl+C`, then from the repository root run:
 
 ```bash
-NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 npm run dev
+source .venv312/Scripts/activate
+python -m uvicorn backend.app.main:app --reload
 ```
 
-Open the dashboard at `http://localhost:3000` or `http://127.0.0.1:3000`. These exact origins are allowlisted by default. Add any alternative origin explicitly to `OPERATOR_ALLOWED_ORIGINS`; do not use a wildcard.
+Open the dashboard at `http://localhost:3000` or `http://127.0.0.1:3000`. These exact origins are allowlisted by default.
 
 ## 4. Security boundaries
 
