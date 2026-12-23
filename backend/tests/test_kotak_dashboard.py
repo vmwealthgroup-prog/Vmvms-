@@ -55,7 +55,14 @@ def factory(key):
     app.state.neo_clients.append(client)
     return client
 
+_previous_operator_auth = None
+_previous_operator_origins = None
+
+
 def setup_function():
+    global _previous_operator_auth, _previous_operator_origins
+    _previous_operator_auth = getattr(app.state, "operator_authenticator", None)
+    _previous_operator_origins = getattr(app.state, "operator_allowed_origins", None)
     kotak_sessions.disconnect()
     market_candle_store.clear()
     app.state.neo_clients = []
@@ -299,3 +306,8 @@ def test_failed_feed_start_cleanup_stops_worker_feed_and_scanner(monkeypatch):
 
     assert calls == ["worker", "feed", "scanner"]
     assert main.continuous_scanner is None
+
+
+def teardown_function():
+    app.state.operator_authenticator = _previous_operator_auth
+    app.state.operator_allowed_origins = _previous_operator_origins
