@@ -98,3 +98,57 @@ def test_rejected_broker_order_is_reported_explicitly():
 def test_unknown_broker_state_requires_manual_reconciliation():
     result = reconcile([snapshot(state=NormalizedOrderState.UNKNOWN)])
     assert result.state is ReconciliationState.AMBIGUOUS
+
+
+def test_partial_fill_snapshot_preserves_filled_quantity_and_average_price():
+    snapshot = BrokerOrderSnapshot(
+        client_order_id="partial-1", symbol="RELIANCE", side="BUY",
+        quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+        filled_quantity=4, average_fill_price=Decimal("250.15"),
+        broker_order_id="broker-123",
+    )
+    assert snapshot.filled_quantity == 4
+    assert snapshot.average_fill_price == Decimal("250.15")
+    assert snapshot.broker_order_id == "broker-123"
+
+
+def test_partial_fill_is_reconciled_as_a_match_not_a_full_fill():
+    snapshot = BrokerOrderSnapshot(
+        client_order_id="partial-1", symbol="RELIANCE", side="BUY",
+        quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+        filled_quantity=4, average_fill_price=Decimal("250.15"),
+    )
+    result = reconcile_order_intent(
+        client_order_id="partial-1", symbol="RELIANCE", side="BUY",
+        quantity=10, broker_orders=[snapshot],
+    )
+    assert result.state is ReconciliationState.MATCHED
+    assert result.matched_order.filled_quantity == 4
+    assert result.matched_order.state is NormalizedOrderState.PARTIALLY_FILLED
+
+
+def test_partial_fill_rejects_filled_quantity_above_order_quantity():
+    with pytest.raises(ValueError, match="filled quantity"):
+        BrokerOrderSnapshot(
+            client_order_id="partial-2", symbol="RELIANCE", side="BUY",
+            quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+            filled_quantity=11, average_fill_price=Decimal("250.15"),
+        )
+
+
+def test_partial_fill_requires_average_fill_price():
+    with pytest.raises(ValueError, match="average fill price"):
+        BrokerOrderSnapshot(
+            client_order_id="partial-3", symbol="RELIANCE", side="BUY",
+            quantity=10, state=NormalizedOrderState.PARTIALLY_FILLED,
+            filled_quantity=4,
+        )
+
+
+def test_complete_state_requires_full_filled_quantity():
+    with pytest.raises(ValueError, match="full order quantity"):
+        BrokerOrderSnapshot(
+            client_order_id="complete-1", symbol="RELIANCE", side="BUY",
+            quantity=10, state=NormalizedOrderState.COMPLETE,
+            filled_quantity=4, average_fill_price=Decimal("250.15"),
+        )
