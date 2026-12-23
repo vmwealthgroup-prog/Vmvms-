@@ -15,6 +15,8 @@ from backend.app.security.operator_auth_api import router as operator_auth_route
 from backend.app.security.operator_auth_dependency import require_operator_session
 from backend.app.dashboard import DASHBOARD_HTML
 from backend.app.execution.paper_broker import PaperBroker
+from backend.app.execution.kotak_live_broker import KotakLiveBroker
+from backend.app.execution.live_readiness import evaluate_live_readiness
 from backend.app.execution.paper_execution_composition import build_paper_execution_components
 from backend.app.strategy.risk import RiskConfig
 from backend.app.execution.paper_portfolio import PaperPortfolio
@@ -1556,6 +1558,28 @@ def save_strategy_config(payload: StrategyConfigInput, request: Request, _: None
         "live_execution_enabled": False,
         "message": "Configuration saved. Auto Trade remains disabled until the continuous scanner, quality gates and paper orchestration are connected and validated.",
     }
+
+
+@app.get("/api/live/readiness")
+def live_trading_readiness(_: None = Depends(require_operator_session)):
+    """Authenticated, read-only diagnostics; this endpoint never enables execution."""
+    feed = kotak_sfeed.status()
+    live_mode_supported = (
+        settings.trading_mode.upper() == "LIVE"
+        and settings.live_trading_enabled
+        and settings.live_order_adapter_enabled
+        and settings.allow_live
+    )
+    return evaluate_live_readiness(
+        live_mode_supported=live_mode_supported,
+        adapter_available=KotakLiveBroker().execution_available,
+        kotak_market_data_session_connected=kotak_sessions.connected,
+        market_feed_connected=bool(feed.get("connected")),
+        market_feed_stale=bool(feed.get("stale", True)),
+        # The current scaffold has no live order/position reconciliation API.
+        live_broker_reconciliation_healthy=False,
+        kill_switch_active=settings.global_kill_switch,
+    )
 
 
 @app.post("/api/paper/pause")
