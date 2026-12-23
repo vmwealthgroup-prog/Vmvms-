@@ -46,3 +46,45 @@ def test_all_readiness_checks_pass_without_granting_order_permission():
     assert result["ready"] is True
     # This is a diagnostic only. It can never enable the broker.
     assert result["live_orders_enabled"] is False
+
+
+def test_live_readiness_endpoint_is_authenticated_and_read_only(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+    from backend.app.security.operator_auth import OperatorAuthenticator, hash_operator_password
+
+    previous_auth = getattr(app.state, "operator_authenticator", None)
+    previous_origins = getattr(app.state, "operator_allowed_origins", None)
+    app.state.operator_authenticator = OperatorAuthenticator(
+        password_hash=hash_operator_password(
+            "correct horse battery staple", salt=b"0123456789abcdef"
+        ),
+        session_secret="r" * 48,
+        session_ttl_seconds=300,
+    )
+    app.state.operator_allowed_origins = set()
+    try:
+        client = TestClient(app, base_url="https://testserver")
+        assert client.get("/api/live/readiness").status_code == 401
+        login = client.post(
+            "/api/auth/login",
+            json={"password": "correct horse battery staple"},
+            headers={"Origin": "https://testserver"},
+        )
+        assert login.status_code == 200
+        response = client.get(
+            "/api/live/readiness",
+            headers={
+                "Origin": "https://testserver",
+                "X-CSRF-Token": login.json()["csrf_token"],
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ready"] is False
+        assert data["live_orders_enabled"] is False
+        assert data["checks"]["live_order_adapter_available"] is False
+    finally:
+        app.state.operator_authenticator = previous_auth
+        app.state.operator_allowed_origins = previous_origins
