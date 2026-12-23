@@ -5,6 +5,22 @@ from backend.app import main
 from backend.app.main import app, kotak_sessions, market_candle_store
 from backend.app.market_data.models import Candle
 from backend.app.market_data.instruments import Instrument, InstrumentKind
+from backend.app.security.operator_auth import OperatorAuthenticator, hash_operator_password
+
+
+def operator_client(**kwargs):
+    client = TestClient(app, base_url="https://testserver", **kwargs)
+    login = client.post(
+        "/api/auth/login",
+        json={"password": "correct horse battery staple"},
+        headers={"Origin": "https://testserver"},
+    )
+    assert login.status_code == 200
+    client.headers.update({
+        "Origin": "https://testserver",
+        "X-CSRF-Token": login.json()["csrf_token"],
+    })
+    return client
 
 class FakeNeo:
     def __init__(self, consumer_key):
@@ -43,16 +59,24 @@ def setup_function():
     kotak_sessions.disconnect()
     market_candle_store.clear()
     app.state.neo_clients = []
+    app.state.operator_authenticator = OperatorAuthenticator(
+        password_hash=hash_operator_password(
+            "correct horse battery staple", salt=b"0123456789abcdef"
+        ),
+        session_secret="k" * 48,
+        session_ttl_seconds=300,
+    )
+    app.state.operator_allowed_origins = set()
     kotak_sessions._factory = factory
 
 def test_kotak_dashboard_is_served():
-    response = TestClient(app).get("/")
+    response = operator_client().get("/")
     assert response.status_code == 200
     assert "Kotak Neo" in response.text
     assert "localStorage" not in response.text
 
 def test_login_and_mpin_are_two_step_and_secrets_not_returned():
-    client = TestClient(app)
+    client = operator_client()
     first = client.post("/api/kotak/login", json={
         "consumer_key":"consumer-secret", "mobile_number":"+919999999999",
         "ucc":"UCC123", "totp":"123456"})
@@ -73,16 +97,16 @@ def test_login_and_mpin_are_two_step_and_secrets_not_returned():
     assert app.state.neo_clients[0].mpin == "998877"
 
 def test_mpin_validation_requires_login():
-    response = TestClient(app).post("/api/kotak/validate", json={"mpin":"123456"})
+    response = operator_client().post("/api/kotak/validate", json={"mpin":"123456"})
     assert response.status_code == 409
 
 def test_invalid_totp_rejected_before_sdk():
-    response = TestClient(app).post("/api/kotak/login", json={
+    response = operator_client().post("/api/kotak/login", json={
         "consumer_key":"x", "mobile_number":"+919999999999", "ucc":"UCC123", "totp":"123"})
     assert response.status_code == 422
 
 def test_disconnect_clears_session():
-    client = TestClient(app)
+    client = operator_client()
     client.post("/api/kotak/login", json={"consumer_key":"x","mobile_number":"+919999999999","ucc":"UCC123","totp":"123456"})
     client.post("/api/kotak/validate", json={"mpin":"998877"})
     result = client.post("/api/kotak/disconnect")
@@ -91,7 +115,7 @@ def test_disconnect_clears_session():
 
 
 def test_feed_status_endpoint_is_sanitized_and_paper_only():
-    response = TestClient(app).get("/api/kotak/feed/status")
+    response = operator_client().get("/api/kotak/feed/status")
     assert response.status_code == 200
     data = response.json()
     assert data["state"] == "stopped"
@@ -107,7 +131,7 @@ def test_completed_feed_history_endpoints_report_warmup_without_scanning():
         timestamp=datetime(2026, 12, 21, 3, 45, tzinfo=timezone.utc),
         open=100, high=101, low=99, close=100.5, volume=1000,
     ))
-    client = TestClient(app)
+    client = operator_client()
     status = client.get("/api/market-data/history/status")
     assert status.status_code == 200
     assert status.json()["minimum_warmup_candles"] == 201
@@ -126,7 +150,7 @@ def test_completed_feed_history_endpoints_report_warmup_without_scanning():
 
 
 def test_market_history_endpoint_rejects_invalid_limit():
-    response = TestClient(app).get(
+    response = operator_client().get(
         "/api/market-data/candles", params={"symbol": "RELIANCE-EQ", "limit": 2001}
     )
     assert response.status_code == 422
@@ -134,7 +158,7 @@ def test_market_history_endpoint_rejects_invalid_limit():
 
 
 def test_kotak_quotes_endpoint_returns_read_only_normalized_quote(monkeypatch):
-    client = TestClient(app)
+    client = operator_client()
     login = client.post("/api/kotak/login", json={
         "consumer_key": "x", "mobile_number": "+919999999999",
         "ucc": "UCC123", "totp": "123456",
@@ -164,7 +188,7 @@ def test_kotak_quotes_endpoint_returns_read_only_normalized_quote(monkeypatch):
 
 
 def test_kotak_quotes_endpoint_requires_connected_session():
-    response = TestClient(app).post("/api/kotak/quotes", json={"keys": ["NSE:1333"]})
+    response = operator_client().post("/api/kotak/quotes", json={"keys": ["NSE:1333"]})
     assert response.status_code == 409
 
 
@@ -176,7 +200,7 @@ def test_kotak_quotes_endpoint_rejects_remote_request(monkeypatch):
 
 
 def test_kotak_daily_history_endpoint_returns_ohlcv_without_inventing_turnover(monkeypatch):
-    client = TestClient(app)
+    client = operator_client()
     assert client.post("/api/kotak/login", json={
         "consumer_key": "x", "mobile_number": "+919999999999",
         "ucc": "UCC123", "totp": "123456",
@@ -206,7 +230,7 @@ def test_kotak_daily_history_endpoint_returns_ohlcv_without_inventing_turnover(m
 
 def test_kotak_daily_history_endpoint_requires_connection_and_local_client(monkeypatch):
     payload = {"key": "NSE:1333", "from_date": "2026-12-17", "to_date": "2026-12-18"}
-    disconnected = TestClient(app).post("/api/kotak/history/daily", json=payload)
+    disconnected = operator_client().post("/api/kotak/history/daily", json=payload)
     assert disconnected.status_code == 409
     remote = TestClient(app, client=("203.0.113.10", 12345)).post(
         "/api/kotak/history/daily", json=payload
@@ -225,7 +249,7 @@ def test_app_paper_broker_uses_durable_sqlite_store_and_starts_paused():
 
 
 def test_status_reports_durable_paper_order_and_fill_counts():
-    client = TestClient(app)
+    client = operator_client()
     status = client.get("/api/status")
     assert status.status_code == 200
     storage = status.json()["paper_storage"]
@@ -237,7 +261,7 @@ def test_status_reports_durable_paper_order_and_fill_counts():
 
 
 def test_paper_portfolio_endpoint_is_read_only_and_excludes_pending_orders():
-    response = TestClient(app).get("/api/paper/portfolio")
+    response = operator_client().get("/api/paper/portfolio")
     assert response.status_code == 200
     data = response.json()
     assert data["mode"] == "PAPER"
